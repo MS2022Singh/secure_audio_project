@@ -90,6 +90,31 @@ jobs:
             src-tauri/target/release/bundle/nsis/*.exe
             src-tauri/target/release/bundle/nsis/*.exe.sig
 
+      - name: Self-test of tools/Test_EqualizerAPO_Config.cmd (with a stand-in for Benchmark.exe)
+        shell: pwsh
+        run: |
+          cargo build --release --example fake_benchmark --manifest-path diviora-dsp/Cargo.toml
+          $root = Join-Path $env:RUNNER_TEMP 'eqapo_selftest'
+          New-Item -ItemType Directory -Force "$root\install", "$root\config" | Out-Null
+          Copy-Item diviora-dsp\target\release\examples\fake_benchmark.exe "$root\install\Benchmark.exe"
+          $cfg = "Preamp: -3 dB`r`nFilter: ON PK Fc 1000 Hz Gain 6 dB Q 1`r`nFilter: ON HPF Fc 100 Hz`r`n# a comment`r`nCopy: R=L"
+          [IO.File]::WriteAllText("$root\config\config.txt", $cfg)
+          $before = (Get-FileHash "$root\config\config.txt").Hash
+          New-Item -Force -Path HKLM:\SOFTWARE\EqualizerAPO | Out-Null
+          Set-ItemProperty HKLM:\SOFTWARE\EqualizerAPO ConfigPath "$root\config"
+          Set-ItemProperty HKLM:\SOFTWARE\EqualizerAPO InstallPath "$root\install"
+          $env:DIVIORA_FAKE_CONFIG_DIR = "$root\config"
+          powershell -NoProfile -ExecutionPolicy Bypass -Command "Invoke-Expression ([System.IO.File]::ReadAllText('$PWD\tools\Test_EqualizerAPO_Config.cmd'))"
+          Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process
+          $rep = Get-Content (Join-Path ([Environment]::GetFolderPath('Desktop')) 'EqualizerAPO_Test_Report.txt') -Raw
+          $rep
+          if ((Get-FileHash "$root\config\config.txt").Hash -ne $before) { throw 'config.txt was not restored' }
+          if ($rep -notmatch 'Line 2 +Filter type PK +CHANGES SOUND') { throw 'PK line not detected' }
+          if ($rep -notmatch 'Line 3 +Filter type HPF +NO EFFECT') { throw 'HPF line not reported as no effect' }
+          if ($rep -notmatch 'Line 5 +Copy: R=L +CHANGES SOUND') { throw 'Copy line not detected' }
+          if ($rep -match 'Fc|Gain|Hz Gain|Q 1') { throw 'report contains configuration text' }
+          Remove-ItemProperty HKLM:\SOFTWARE\EqualizerAPO -Name ConfigPath, InstallPath
+
   android:
     runs-on: ubuntu-latest
     steps:
