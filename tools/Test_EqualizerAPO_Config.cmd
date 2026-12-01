@@ -168,7 +168,7 @@ try {
         return (Mask $d)
     }
 
-    function Fmt([double]$v) { return ('{0,6:+0.0;-0.0; 0.0}' -f $v) }
+    function Fmt([double]$v) { if ($v -lt -90) { return ' silent' }; return ('{0,7:+0.0;-0.0; 0.0}' -f $v) }
 
     # ------------------------------------------------------------ 1. the whole configuration
     $logFile = Join-Path $env:TEMP 'EqualizerAPO.log'
@@ -194,7 +194,7 @@ try {
     Say '=================================================================================='
     Say ''
     Say '1) Effect of the whole configuration on test tones (dB; L->R = how much Left leaks into Right)'
-    Say ('   Hz     ' + (($freqs | ForEach-Object { '{0,6}' -f $_ }) -join ''))
+    Say ('   Hz     ' + (($freqs | ForEach-Object { '{0,7}' -f $_ }) -join ''))
     foreach ($p in @(@('LL', 'L->L'), @('RR', 'R->R'), @('LR', 'L->R'), @('RL', 'R->L'))) {
         $row = ''
         for ($k = 0; $k -lt $freqs.Count; $k++) { $row += Fmt $fullResp["$($p[0])$k"] }
@@ -230,7 +230,8 @@ try {
                     if ([Math]::Abs($d) -gt [Math]::Abs($best)) { $best = $d; $where = '{0} Hz {1}->{2}' -f $freqs[$k], $p[0], $p[1] }
                 }
             }
-            if ([Math]::Abs($best) -lt 0.05) { Say ($label + 'CHANGES SOUND (tiny at the test tones)') }
+            if ([Math]::Abs($best) -gt 90) { Say ($label + ('CHANGES SOUND, switches {0} on/off' -f $where)) }
+            elseif ([Math]::Abs($best) -lt 0.05) { Say ($label + 'CHANGES SOUND (tiny at the test tones)') }
             else { Say ($label + ('CHANGES SOUND, largest {0} dB at {1}' -f (Fmt $best).Trim(), $where)) }
         }
     }
