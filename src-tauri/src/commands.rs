@@ -261,6 +261,130 @@ pub fn compare_with_eqapo() -> Result<serde_json::Value, String> {
     }))
 }
 
+/// One-click, read-only diagnosis of why Windows audio does (not) pass through DivioraAPO.
+/// Contains no configuration values: device names, registry slot names, counters.
+#[tauri::command]
+pub fn audio_diagnosis() -> Result<String, String> {
+    require_developer()?;
+    let mut out: Vec<String> = vec![format!("Diviora audio diagnosis  {}  (app {})",
+        chrono::Local::now().format("%Y-%m-%d %H:%M"), env!("CARGO_PKG_VERSION"))];
+    #[cfg(not(windows))]
+    { out.push("Windows only.".into()); }
+    #[cfg(windows)]
+    {
+        use winreg::enums::*;
+        use winreg::RegKey;
+        const CLSID: &str = "{D1B100A1-8888-4444-9999-000000000001}";
+        let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
+        let text_of = |v: &winreg::RegValue| -> String {
+            match v.vtype {
+                REG_SZ | REG_EXPAND_SZ | REG_MULTI_SZ => {
+                    let u: Vec<u16> = v.bytes.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+                    String::from_utf16_lossy(&u).split('\0').filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" | ")
+                }
+                REG_DWORD if v.bytes.len() >= 4 => u32::from_le_bytes([v.bytes[0], v.bytes[1], v.bytes[2], v.bytes[3]]).to_string(),
+                _ => format!("({} bytes)", v.bytes.len()),
+            }
+        };
+        if let Ok(k) = hklm.open_subkey("SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion") {
+            let g = |n: &str| k.get_value::<String, _>(n).unwrap_or_default();
+            out.push(format!("Windows: {} {} build {}", g("ProductName"), g("DisplayVersion"), g("CurrentBuild")));
+        }
+        out.push(format!("Default speakers (Windows): {}", crate::playback::manager::default_output_name()));
+        let dll = std::path::Path::new(&std::env::var("ProgramFiles").unwrap_or_else(|_| "C:\\Program Files".into())).join("Diviora").join("DivioraAPO.dll");
+        out.push(format!("DivioraAPO.dll installed: {}", dll.exists()));
+        out.push(format!("COM registered: {}   APO registered: {}",
+            hklm.open_subkey(format!("SOFTWARE\\Classes\\CLSID\\{}\\InprocServer32", CLSID)).is_ok(),
+            hklm.open_subkey(format!("SOFTWARE\\Classes\\AudioEngine\\AudioProcessingObjects\\{}", CLSID)).is_ok()));
+        let manifest = std::fs::read_to_string(std::path::Path::new(&std::env::var("ProgramData").unwrap_or_default())
+            .join("Diviora").join("registry_backups").join("native_apo_install.json")).ok()
+            .and_then(|t| serde_json::from_str::<serde_json::Value>(t.trim_start_matches('\u{feff}')).ok());
+        let bound_guid = manifest.as_ref().and_then(|m| m.get("EndpointGuid")).and_then(|g| g.as_str()).unwrap_or("").to_string();
+        out.push(format!("Installer bound Diviora to endpoint: {}", if bound_guid.is_empty() { "(no install record)" } else { &bound_guid }));
+        out.push(String::new());
+        out.push("Playback devices (active):".into());
+        if let Ok(render) = hklm.open_subkey("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\MMDevices\\Audio\\Render") {
+            for guid in render.enum_keys().flatten() {
+                let Ok(ep) = render.open_subkey(&guid) else { continue };
+                let state: u32 = ep.get_value("DeviceState").unwrap_or(0);
+                if state != 1 { continue; }
+                let props = ep.open_subkey("Properties").ok();
+                let prop = |n: &str| props.as_ref().and_then(|p| p.get_raw_value(n).ok()).map(|v| text_of(&v)).unwrap_or_default();
+                let name = format!("{} ({})", prop("{a45c254e-df1c-4efd-8020-67d146a850e0},2"), prop("{b3f8fa53-0004-438e-9003-51a46e139bfc},6"));
+                out.push(format!("- {}  {}{}", name, guid, if guid.eq_ignore_ascii_case(&bound_guid) { "   <= bound by installer" } else { "" }));
+                let Ok(fx) = ep.open_subkey("FxProperties") else { out.push("    no FxProperties (no effects slots)".into()); continue };
+                let mut has = vec![];
+                let mut others = 0usize;
+                let mut sysfx = "not set (= on)".to_string();
+                let mut composite = vec![];
+                for (n, v) in fx.enum_values().flatten() {
+                    let t = text_of(&v);
+                    if n.eq_ignore_ascii_case("{1da5d803-d492-4edd-8c23-e0c0ffee7f0e},5") {
+                        sysfx = if t == "0" { "0 (enhancements ON)".into() } else { format!("{} (enhancements OFF)", t) };
+                    }
+                    if n.starts_with("{d04e05a6-594b-4fb6-a80d-01af5eed7d1d}") || n.starts_with("{D04E05A6-594B-4FB6-A80D-01AF5EED7D1D}") {
+                        let slot = n.rsplit(',').next().unwrap_or("").to_string();
+                        if t.to_uppercase().contains(&CLSID[1..37]) { has.push(slot.clone()); }
+                        others += t.matches('{').count() - if t.to_uppercase().contains(&CLSID[1..37]) { 1 } else { 0 };
+                        if ["13", "14", "15"].contains(&slot.as_str()) {
+                            let first_is_us = t.split(" | ").next().map(|f| f.to_uppercase().contains(&CLSID[1..37])).unwrap_or(false);
+                            composite.push(format!(",{} {} APO(s){}", slot, t.matches('{').count(), if first_is_us { ", Diviora first" } else { "" }));
+                        }
+                    }
+                }
+                out.push(format!("    Enhancements flag: {}", sysfx));
+                out.push(format!("    Diviora in slots: {}", if has.is_empty() { "NONE".to_string() } else { has.iter().map(|x| format!(",{}", x)).collect::<Vec<_>>().join(" ") }));
+                out.push(format!("    Composite lists: {}   Other effect entries: {}", if composite.is_empty() { "none".to_string() } else { composite.join("; ") }, others));
+                let excl = props.as_ref().and_then(|p| p.get_raw_value("{b3f8fa53-0004-438e-9003-51a46e139bfc},3").ok()).map(|v| text_of(&v)).unwrap_or_default();
+                if !excl.is_empty() { out.push(format!("    Exclusive mode allowed flag: {}", excl)); }
+            }
+        }
+        out.push(String::new());
+        let st_path = crate::apo_config::status_path();
+        let age = std::fs::metadata(&st_path).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).map(|d| d.as_secs());
+        out.push(format!("Engine status file: {}", match age { Some(a) => format!("updated {} s ago", a), None => "not present".into() }));
+        if let Some(st) = crate::apo_config::read_status() {
+            if let Some(o) = st.as_object() {
+                for (k, v) in o { out.push(format!("    {}: {}", k, v)); }
+            }
+        }
+        out.push(String::new());
+        out.push("How to read this: the default speakers should show \"Diviora in slots\" (e.g. ,5 or ,13) and enhancements ON; \
+                  the status should show process_calls rising while music plays. instances > 0 with locked = 0 means Windows created \
+                  Diviora but never connected it to a playing stream.".into());
+    }
+    let text = out.join("\n");
+    let _ = fs::write(desktop_file("Diviora_Audio_Diagnosis.txt"), &text);
+    Ok(text)
+}
+
+/// Screenshot of the Diviora window, saved on the Desktop (works for message-free views; while
+/// a Windows message box is open, press Ctrl+C in it to copy its text instead).
+#[tauri::command]
+pub fn save_window_screenshot(window: tauri::Window) -> Result<String, String> {
+    #[cfg(not(windows))]
+    { let _ = window; Err("Windows only.".into()) }
+    #[cfg(windows)]
+    {
+        let pos = window.outer_position().map_err(|e| e.to_string())?;
+        let size = window.outer_size().map_err(|e| e.to_string())?;
+        let path = desktop_file(&format!("Diviora_Screenshot_{}.png", chrono::Local::now().format("%Y%m%d_%H%M%S")));
+        let ps = format!(
+            "Add-Type -AssemblyName System.Drawing; \
+             Add-Type -Namespace W -Name D -MemberDefinition '[DllImport(\"user32.dll\")] public static extern bool SetProcessDPIAware();'; \
+             [W.D]::SetProcessDPIAware() | Out-Null; \
+             $b = New-Object System.Drawing.Bitmap {w}, {h}; $g = [System.Drawing.Graphics]::FromImage($b); \
+             $g.CopyFromScreen({x}, {y}, 0, 0, $b.Size); $b.Save('{p}', [System.Drawing.Imaging.ImageFormat]::Png); $g.Dispose(); $b.Dispose()",
+            w = size.width.max(1), h = size.height.max(1), x = pos.x, y = pos.y, p = path.display().to_string().replace('\'', "''"));
+        let o = std::process::Command::new("powershell").args(["-NoProfile", "-NonInteractive", "-Command", &ps])
+            .output().map_err(|e| e.to_string())?;
+        if !path.exists() {
+            return Err(format!("Screenshot failed: {}", String::from_utf8_lossy(&o.stderr).lines().next().unwrap_or("")));
+        }
+        Ok(path.display().to_string())
+    }
+}
+
 /// What the developer panel should show when it opens: an uploaded (staged) configuration,
 /// and whether a locked configuration is active in Windows audio.
 #[tauri::command]

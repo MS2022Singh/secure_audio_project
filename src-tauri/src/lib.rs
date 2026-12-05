@@ -176,6 +176,8 @@ pub fn run() {
             commands::verify_system_audio,
             commands::is_app_elevated,
             commands::explain_apo_profile,
+            commands::audio_diagnosis,
+            commands::save_window_screenshot,
             commands::create_eqapo_compare_kit,
             commands::compare_with_eqapo,
             commands::save_explain_report,
