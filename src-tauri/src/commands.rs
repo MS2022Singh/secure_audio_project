@@ -418,9 +418,35 @@ pub fn save_window_screenshot(window: tauri::Window) -> Result<String, String> {
         f.extend_from_slice(&32u16.to_le_bytes());
         f.extend_from_slice(&[0u8; 24]);
         f.extend_from_slice(&pixels);
+        let clip = copy_dib_to_clipboard(&f[14..]);
         let path = desktop_file(&format!("Diviora_Screenshot_{}.bmp", chrono::Local::now().format("%Y%m%d_%H%M%S")));
         fs::write(&path, f).map_err(|e| e.to_string())?;
-        Ok(path.display().to_string())
+        Ok(format!("{}{}", path.display(), if clip { "\n\nAlso copied: press Ctrl+V in the chat to paste it." } else { "" }))
+    }
+}
+
+/// Put a DIB (BITMAPINFOHEADER + pixels) on the clipboard so it can be pasted with Ctrl+V.
+#[cfg(windows)]
+fn copy_dib_to_clipboard(dib: &[u8]) -> bool {
+    use windows_sys::Win32::System::DataExchange::*;
+    use windows_sys::Win32::System::Memory::*;
+    use windows_sys::Win32::Foundation::GlobalFree;
+    const CF_DIB: u32 = 8;
+    // SAFETY: the global block is allocated with dib.len() bytes, filled while locked,
+    // and handed to the clipboard (which then owns it) or freed on failure.
+    unsafe {
+        let h = GlobalAlloc(GMEM_MOVEABLE, dib.len());
+        if h.is_null() { return false; }
+        let p = GlobalLock(h) as *mut u8;
+        if p.is_null() { GlobalFree(h); return false; }
+        std::ptr::copy_nonoverlapping(dib.as_ptr(), p, dib.len());
+        GlobalUnlock(h);
+        if OpenClipboard(0) == 0 { GlobalFree(h); return false; }
+        EmptyClipboard();
+        let ok = SetClipboardData(CF_DIB, h as isize) != 0;
+        CloseClipboard();
+        if !ok { GlobalFree(h); }
+        ok
     }
 }
 
