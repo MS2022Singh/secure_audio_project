@@ -203,6 +203,24 @@ impl SecurityManager {
         Ok(ok)
     }
 
+    /// Wrong-password help: which password this device expects (never the password itself)
+    /// and how many attempts remain before the pause.
+    pub fn login_hint() -> String {
+        let disk: LockFile = fs::read_to_string(Self::lock_file()).ok()
+            .and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        let left = MAX_FAILURES.saturating_sub(disk.failures.max(ATTEMPTS.lock().unwrap().failures));
+        let which = match fs::metadata(Self::override_file()).and_then(|m| m.modified()) {
+            Ok(t) => {
+                let when = chrono::DateTime::<chrono::Local>::from(t).format("%Y-%m-%d %H:%M");
+                format!("Wrong password. On this device the password was changed on {}: only that new password works here \
+                         (the original one no longer does).", when)
+            }
+            Err(_) => "Wrong password. The password was never changed on this device, so the ORIGINAL developer password \
+                       works here (a password changed on another device does not).".to_string(),
+        };
+        format!("{} Your recovery key (DVR-…) works on every device. Attempts left before a 60-second pause: {}.", which, left)
+    }
+
     fn override_file() -> PathBuf {
         Self::get_sec_dir().join("dev_override.json")
     }

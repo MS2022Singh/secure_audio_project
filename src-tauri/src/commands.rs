@@ -707,8 +707,9 @@ pub fn verify_master_password(password: String) -> Result<bool, String> {
     let ok = SecurityManager::verify_master_pass(password.trim())?;
     if ok {
         DEVELOPER_UNLOCKED.store(true, std::sync::atomic::Ordering::Relaxed);
+        return Ok(true);
     }
-    Ok(ok)
+    Err(SecurityManager::login_hint())
 }
 
 /// Developer panel closed (Ctrl+Shift+D again): drop the developer's access for this session.
