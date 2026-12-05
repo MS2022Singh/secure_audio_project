@@ -6,6 +6,18 @@
 #include <cstdarg>
 #include <cstdio>
 #include <objbase.h>
+#include <deque>
+#include <mutex>
+#include <string>
+
+// The last lifecycle events, also written to status\apo_events.txt by the status thread so
+// the app's Audio Diagnosis can show why Windows does (not) send audio through the APO.
+struct DvrEventLog {
+    std::mutex mutex;
+    std::deque<std::wstring> lines;
+    unsigned long long seq = 0;
+};
+inline DvrEventLog& DvrEvents() { static DvrEventLog log; return log; }
 
 inline void DvrLog(const wchar_t* fmt, ...) {
     wchar_t msg[512];
@@ -17,6 +29,15 @@ inline void DvrLog(const wchar_t* fmt, ...) {
     _vsnwprintf_s(msg + n, _countof(msg) - n, _TRUNCATE, fmt, ap);
     va_end(ap);
     OutputDebugStringW(msg);
+    SYSTEMTIME t;
+    GetLocalTime(&t);
+    wchar_t line[560];
+    _snwprintf_s(line, _countof(line), _TRUNCATE, L"%02u:%02u:%02u %s", t.wHour, t.wMinute, t.wSecond, msg + 10);
+    auto& ev = DvrEvents();
+    std::lock_guard<std::mutex> g(ev.mutex);
+    ev.lines.emplace_back(line);
+    while (ev.lines.size() > 200) ev.lines.pop_front();
+    ev.seq++;
 }
 
 // "{xxxxxxxx-...}" for logging interface/class IDs.

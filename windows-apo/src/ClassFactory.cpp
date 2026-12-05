@@ -1,5 +1,6 @@
 #include "DivioraAPO.h"
 #include "DebugLog.h"
+#include "ConfigManager.h"
 #include <olectl.h>  // SELFREG_E_CLASS
 #include <new>
 
@@ -29,6 +30,7 @@ public:
     }
     STDMETHODIMP CreateInstance(IUnknown* pUnkOuter, REFIID riid, void** ppv) override {
         DvrLog(L"CreateInstance called riid=%s outer=%p", DvrGuidStr(riid).s, pUnkOuter);
+        ConfigManager::Instance().EnsureThread();
         if (!ppv) return E_POINTER;
         *ppv = nullptr;
         // COM rule: an aggregated object can only be created for IID_IUnknown.

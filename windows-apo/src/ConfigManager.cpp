@@ -222,6 +222,30 @@ void ConfigManager::WriteStatus() {
     };
     DWORD prevErr = m_statusWriteError;
     m_statusWriteError = writeAtomically(m_statusPath);
+    // Lifecycle events (only when new ones arrived).
+    {
+        std::string text;
+        unsigned long long seq;
+        {
+            auto& ev = DvrEvents();
+            std::lock_guard<std::mutex> g(ev.mutex);
+            seq = ev.seq;
+            if (seq != m_eventsWritten) {
+                for (const auto& l : ev.lines) { text += Narrow(l); text += "\r\n"; }
+            }
+        }
+        if (seq != m_eventsWritten) {
+            std::wstring path = m_statusDir + L"\\apo_events.txt";
+            std::wstring tmp = path + L".tmp";
+            HANDLE h = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (h != INVALID_HANDLE_VALUE) {
+                DWORD wrote = 0;
+                WriteFile(h, text.data(), static_cast<DWORD>(text.size()), &wrote, nullptr);
+                CloseHandle(h);
+                if (MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING)) m_eventsWritten = seq;
+            }
+        }
+    }
     if (m_statusWriteError != prevErr) DvrLog(L"Status write to %s: error %lu", m_statusPath.c_str(), m_statusWriteError);
     if (m_statusWriteError != ERROR_SUCCESS) {
         // Fallback so a permission problem never hides the fact that the APO is running:

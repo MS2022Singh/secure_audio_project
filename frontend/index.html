@@ -319,15 +319,20 @@
                     </div>
 
                     <div style="display: flex; flex-wrap: wrap; gap: 12px; margin-top: 18px;">
-                        <button class="btn-outline-green" id="btnDownloadApoReport">📄 Download Hardware Matrix Report (.txt)</button>
-                        <button class="btn-outline-green" id="btnExportPs1Script">🛠️ Install / Repair System-Wide APO</button>
-                        <button class="btn-outline-green" id="btnRestartAudio">🔄 Restart Windows Audio</button>
-                        <button class="btn-outline-green" id="btnVerifySystemAudio">🔍 Verify System Audio (config + watermark)</button>
-                        <button class="btn-outline-green" id="btnAudioDiagnosis">🩺 Audio Diagnosis (why no sound change?)</button>
-                        <button class="btn-outline-green" id="btnExplainConfig">🧭 Explain Configuration (no values)</button>
-                        <button class="btn-outline-green" id="btnCompareKit">🧪 Compare with Equalizer APO 1.4.2 — 1. Create test files</button>
-                        <button class="btn-outline-green" id="btnCompareRun">🧪 2. Compare</button>
+                        <button class="btn-outline-green" id="btnVerifySystemAudio">🔍 Verify System Audio</button>
+                        <button class="btn-outline-green" id="btnAudioDiagnosis">🩺 Audio Diagnosis</button>
+                        <button class="btn-outline-green" id="btnExportPs1Script">🛠️ Repair Engine</button>
                     </div>
+                    <details style="margin-top: 14px;">
+                        <summary style="cursor: pointer; font-size: 13px; color: var(--text-muted);">More tools</summary>
+                        <div style="display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px;">
+                            <button class="btn-outline-green" id="btnRestartAudio">🔄 Restart Windows Audio</button>
+                            <button class="btn-outline-green" id="btnExplainConfig">🧭 Explain Configuration (no values)</button>
+                            <button class="btn-outline-green" id="btnCompareKit">🧪 Compare with Eq. APO: 1. Test files</button>
+                            <button class="btn-outline-green" id="btnCompareRun">🧪 2. Compare</button>
+                            <button class="btn-outline-green" id="btnDownloadApoReport">📄 Hardware Report</button>
+                        </div>
+                    </details>
                 </div>
 
                 <div class="card">

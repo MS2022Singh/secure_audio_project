@@ -33,6 +33,7 @@ DivioraAPO::DivioraAPO(IUnknown* pUnkOuter)
 }
 
 DivioraAPO::~DivioraAPO() {
+    DvrLog(L"Destroyed this=%p registered=%d locked=%d", this, m_registered ? 1 : 0, m_locked ? 1 : 0);
     if (m_registered) {
         ConfigManager::Instance().Unregister(this);
         std::lock_guard<std::mutex> g(ConfigManager::Instance().Mutex());
@@ -57,11 +58,12 @@ HRESULT DivioraAPO::NonDelegatingQueryInterface(REFIID riid, void** ppv) {
         *ppv = static_cast<IAudioProcessingObjectRT*>(this);
     else if (riid == __uuidof(IAudioSystemEffects))
         *ppv = static_cast<IAudioSystemEffects*>(this);
-    else if (riid == __uuidof(IAudioSystemEffects2))
-        *ppv = static_cast<IAudioSystemEffects2*>(this);
+    // IAudioSystemEffects2 is deliberately NOT offered (like Equalizer APO): Windows then asks
+    // an effect which effects it runs, and newer Windows 11 builds drop APOs that answer
+    // "none" from the stream before any audio passes.
     else {
         static std::atomic<int> logged{0};
-        if (logged.fetch_add(1) < 16) DvrLog(L"APO::QueryInterface unsupported %s", DvrGuidStr(riid).s);
+        if (logged.fetch_add(1) < 40) DvrLog(L"APO::QueryInterface not offered %s", DvrGuidStr(riid).s);
         *ppv = nullptr;
         return E_NOINTERFACE;
     }
@@ -73,7 +75,7 @@ STDMETHODIMP_(ULONG) DivioraAPO::AddRef() { return m_pUnkOuter->AddRef(); }
 STDMETHODIMP_(ULONG) DivioraAPO::Release() { return m_pUnkOuter->Release(); }
 
 // ---------------- IAudioProcessingObject ----------------
-STDMETHODIMP DivioraAPO::Reset() { return S_OK; }
+STDMETHODIMP DivioraAPO::Reset() { DvrLog(L"Reset this=%p", this); return S_OK; }
 
 STDMETHODIMP DivioraAPO::GetLatency(HNSTIME* pTime) {
     if (!pTime) return E_POINTER;
@@ -145,7 +147,7 @@ STDMETHODIMP DivioraAPO::IsInputFormatSupported(IAudioMediaType* pOpposite, IAud
                                                 IAudioMediaType** ppSupported) {
     UNREFERENCED_PARAMETER(pOpposite);
     static std::atomic<int> logged{0};
-    if (logged.fetch_add(1) < 8) {
+    if (logged.fetch_add(1) < 40) {
         const WAVEFORMATEX* w = pRequested ? pRequested->GetAudioFormat() : nullptr;
         DvrLog(L"IsFormatSupported this=%p tag=0x%x ch=%u rate=%u bits=%u",
                this, w ? w->wFormatTag : 0, w ? w->nChannels : 0, w ? w->nSamplesPerSec : 0, w ? w->wBitsPerSample : 0);
@@ -286,8 +288,13 @@ STDMETHODIMP_(UINT32) DivioraAPO::CalcOutputFrames(UINT32 inFrames) { return inF
 STDMETHODIMP DivioraAPO::GetEffectsList(LPGUID* ppEffectsIds, UINT* pcEffects, HANDLE Event) {
     UNREFERENCED_PARAMETER(Event);
     if (!ppEffectsIds || !pcEffects) return E_POINTER;
-    *ppEffectsIds = nullptr;
-    *pcEffects = 0;
+    DvrLog(L"GetEffectsList this=%p", this);
+    // Never report "no effects": report this APO itself as one active effect.
+    auto* ids = static_cast<LPGUID>(CoTaskMemAlloc(sizeof(GUID)));
+    if (!ids) return E_OUTOFMEMORY;
+    ids[0] = CLSID_DivioraAPO;
+    *ppEffectsIds = ids;
+    *pcEffects = 1;
     return S_OK;
 }
 

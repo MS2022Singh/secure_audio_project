@@ -348,6 +348,16 @@ pub fn audio_diagnosis() -> Result<String, String> {
                 for (k, v) in o { out.push(format!("    {}: {}", k, v)); }
             }
         }
+        let events = crate::apo_config::status_path().with_file_name("apo_events.txt");
+        match std::fs::read_to_string(&events) {
+            Ok(t) => {
+                let lines: Vec<&str> = t.lines().collect();
+                out.push(String::new());
+                out.push(format!("Engine events (last {} of {}):", lines.len().min(60), lines.len()));
+                for l in &lines[lines.len().saturating_sub(60)..] { out.push(format!("    {}", l)); }
+            }
+            Err(_) => out.push("Engine events: none yet (this engine version does not write them, or it has not been loaded since the update).".into()),
+        }
         out.push(String::new());
         out.push("How to read this: the default speakers should show \"Diviora in slots\" (e.g. ,5 or ,13) and enhancements ON; \
                   the status should show process_calls rising while music plays. instances > 0 with locked = 0 means Windows created \
@@ -366,21 +376,50 @@ pub fn save_window_screenshot(window: tauri::Window) -> Result<String, String> {
     { let _ = window; Err("Windows only.".into()) }
     #[cfg(windows)]
     {
+        use windows_sys::Win32::Graphics::Gdi::*;
         let pos = window.outer_position().map_err(|e| e.to_string())?;
         let size = window.outer_size().map_err(|e| e.to_string())?;
-        let path = desktop_file(&format!("Diviora_Screenshot_{}.png", chrono::Local::now().format("%Y%m%d_%H%M%S")));
-        let ps = format!(
-            "Add-Type -AssemblyName System.Drawing; \
-             Add-Type -Namespace W -Name D -MemberDefinition '[DllImport(\"user32.dll\")] public static extern bool SetProcessDPIAware();'; \
-             [W.D]::SetProcessDPIAware() | Out-Null; \
-             $b = New-Object System.Drawing.Bitmap {w}, {h}; $g = [System.Drawing.Graphics]::FromImage($b); \
-             $g.CopyFromScreen({x}, {y}, 0, 0, $b.Size); $b.Save('{p}', [System.Drawing.Imaging.ImageFormat]::Png); $g.Dispose(); $b.Dispose()",
-            w = size.width.max(1), h = size.height.max(1), x = pos.x, y = pos.y, p = path.display().to_string().replace('\'', "''"));
-        let o = std::process::Command::new("powershell").args(["-NoProfile", "-NonInteractive", "-Command", &ps])
-            .output().map_err(|e| e.to_string())?;
-        if !path.exists() {
-            return Err(format!("Screenshot failed: {}", String::from_utf8_lossy(&o.stderr).lines().next().unwrap_or("")));
-        }
+        let (w, h) = (size.width.max(1) as i32, size.height.max(1) as i32);
+        let mut pixels = vec![0u8; (w * h * 4) as usize];
+        // SAFETY: plain GDI calls on handles created and released here; `pixels` is large
+        // enough for w*h 32-bit pixels as described by `bi`.
+        let ok = unsafe {
+            let screen = GetDC(0);
+            let mem = CreateCompatibleDC(screen);
+            let bmp = CreateCompatibleBitmap(screen, w, h);
+            let old = SelectObject(mem, bmp);
+            let copied = BitBlt(mem, 0, 0, w, h, screen, pos.x, pos.y, SRCCOPY | CAPTUREBLT) != 0;
+            let mut bi: BITMAPINFO = std::mem::zeroed();
+            bi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+            bi.bmiHeader.biWidth = w;
+            bi.bmiHeader.biHeight = -h; // top-down
+            bi.bmiHeader.biPlanes = 1;
+            bi.bmiHeader.biBitCount = 32;
+            bi.bmiHeader.biCompression = BI_RGB as u32;
+            let lines = GetDIBits(mem, bmp, 0, h as u32, pixels.as_mut_ptr() as *mut _, &mut bi, DIB_RGB_COLORS);
+            SelectObject(mem, old);
+            DeleteObject(bmp);
+            DeleteDC(mem);
+            ReleaseDC(0, screen);
+            copied && lines == h
+        };
+        if !ok { return Err("Windows did not allow copying the screen.".into()); }
+        // Write a standard 32-bit BMP (opens in Paint, Photos, any chat).
+        let mut f = Vec::with_capacity(54 + pixels.len());
+        let file_size = (54 + pixels.len()) as u32;
+        f.extend_from_slice(b"BM");
+        f.extend_from_slice(&file_size.to_le_bytes());
+        f.extend_from_slice(&0u32.to_le_bytes());
+        f.extend_from_slice(&54u32.to_le_bytes());
+        f.extend_from_slice(&40u32.to_le_bytes());
+        f.extend_from_slice(&w.to_le_bytes());
+        f.extend_from_slice(&(-h).to_le_bytes());
+        f.extend_from_slice(&1u16.to_le_bytes());
+        f.extend_from_slice(&32u16.to_le_bytes());
+        f.extend_from_slice(&[0u8; 24]);
+        f.extend_from_slice(&pixels);
+        let path = desktop_file(&format!("Diviora_Screenshot_{}.bmp", chrono::Local::now().format("%Y%m%d_%H%M%S")));
+        fs::write(&path, f).map_err(|e| e.to_string())?;
         Ok(path.display().to_string())
     }
 }

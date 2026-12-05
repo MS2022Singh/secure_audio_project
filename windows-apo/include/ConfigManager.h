@@ -43,9 +43,12 @@ public:
     // Current decrypted config text (caller holds Mutex()).
     const std::string& CurrentText() const { return m_text; }
 
+    // Starts the watcher/status thread (idempotent). Called on the first instance, also for
+    // instances Windows only creates to inspect, so the event log is written in every case.
+    void EnsureThread();
+
 private:
     ConfigManager() = default;
-    void EnsureThread();
     void ThreadMain();
     bool ReloadIfChanged();       // returns true if text changed
     void WriteStatus();
@@ -61,5 +64,6 @@ private:
     LONG64 m_revision = 0;
     std::wstring m_lastError = L"none";
     DWORD m_statusWriteError = 0;   // last error writing the status file (0 = ok)
+    unsigned long long m_eventsWritten = ~0ULL;
     std::wstring m_baseDir, m_configPath, m_statusDir, m_statusPath;
 };
