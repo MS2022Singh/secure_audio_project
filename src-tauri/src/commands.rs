@@ -290,6 +290,7 @@ pub fn audio_diagnosis() -> Result<String, String> {
             let g = |n: &str| k.get_value::<String, _>(n).unwrap_or_default();
             out.push(format!("Windows: {} {} build {}", g("ProductName"), g("DisplayVersion"), g("CurrentBuild")));
         }
+        out.push(format!("Diviora app version: {}", env!("CARGO_PKG_VERSION")));
         out.push(format!("Default speakers (Windows): {}", crate::playback::manager::default_output_name()));
         let dll = std::path::Path::new(&std::env::var("ProgramFiles").unwrap_or_else(|_| "C:\\Program Files".into())).join("Diviora").join("DivioraAPO.dll");
         out.push(format!("DivioraAPO.dll installed: {}", dll.exists()));
@@ -335,6 +336,23 @@ pub fn audio_diagnosis() -> Result<String, String> {
                 out.push(format!("    Enhancements flag: {}", sysfx));
                 out.push(format!("    Diviora in slots: {}", if has.is_empty() { "NONE".to_string() } else { has.iter().map(|x| format!(",{}", x)).collect::<Vec<_>>().join(" ") }));
                 out.push(format!("    Composite lists: {}   Other effect entries: {}", if composite.is_empty() { "none".to_string() } else { composite.join("; ") }, others));
+                if guid.eq_ignore_ascii_case(&bound_guid) {
+                    // Every effect slot on the bound speakers, with the effect's registered name.
+                    let mut rows: Vec<(String, String)> = fx.enum_values().flatten()
+                        .filter(|(n, _)| { let l = n.to_lowercase(); l.starts_with("{d04e05a6-594b-4fb6-a80d-01af5eed7d1d}") || l.starts_with("{d3993a3f-99c2-4402-b5ec-a92a0367664b}") || l.starts_with("{1da5d803") })
+                        .map(|(n, v)| (n, text_of(&v))).collect();
+                    rows.sort();
+                    out.push("    All effect values:".into());
+                    for (n, t) in rows {
+                        let names: Vec<String> = t.split(" | ").map(|c| {
+                            let c = c.trim();
+                            let fname = hklm.open_subkey(format!("SOFTWARE\\Classes\\AudioEngine\\AudioProcessingObjects\\{}", c)).ok()
+                                .and_then(|k| k.get_value::<String, _>("FriendlyName").ok());
+                            match fname { Some(f) => format!("{} [{}]", c, f), None => c.to_string() }
+                        }).collect();
+                        out.push(format!("      {} = {}", n, names.join(" | ")));
+                    }
+                }
                 let excl = props.as_ref().and_then(|p| p.get_raw_value("{b3f8fa53-0004-438e-9003-51a46e139bfc},3").ok()).map(|v| text_of(&v)).unwrap_or_default();
                 if !excl.is_empty() { out.push(format!("    Exclusive mode allowed flag: {}", excl)); }
             }
