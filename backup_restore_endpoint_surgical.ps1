@@ -18,7 +18,9 @@ function Remove-Diviora($v) {
 
 $valueNames = @(
     "{D04E05A6-594B-4fb6-A80D-01AF5EED7D1D},5",
+    "{D04E05A6-594B-4fb6-A80D-01AF5EED7D1D},7",
     "{D04E05A6-594B-4fb6-A80D-01AF5EED7D1D},13",
+    "{d3993a3f-99c2-4402-b5ec-a92a0367664b},7",
     "{1da5d803-d492-4edd-8c23-e0c0ffee7f0e},5"
 )
 

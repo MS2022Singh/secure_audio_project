@@ -1,4 +1,4 @@
-// Diviora endpoint binder (stream-effect slot only).
+// Diviora endpoint binder (Equalizer APO method: post-mix slot ,7).
 //
 //   injector_single_slot.exe                       bind DivioraAPO to the default speakers
 //   injector_single_slot.exe --print-guid          print the default speakers' endpoint GUID
@@ -23,8 +23,6 @@
 #pragma comment(lib, "advapi32.lib")
 
 static const wchar_t* kFxPropsRoot = L"{D04E05A6-594B-4fb6-A80D-01AF5EED7D1D}";
-static const wchar_t* kStreamEffectSlot = L",5";
-static const wchar_t* kCompositeStreamSlot = L",13";   // PKEY_CompositeFX_StreamEffectClsid (Win10 1703+)
 static const wchar_t* kDisableSysFxName = L"{1da5d803-d492-4edd-8c23-e0c0ffee7f0e},5";
 static const wchar_t* kDivioraClsid = L"{D1B100A1-8888-4444-9999-000000000001}";
 
@@ -186,19 +184,6 @@ static int Dump(const std::wstring& guid) {
     return 0;
 }
 
-static bool ReadMultiSz(const std::wstring& sub, const std::wstring& name, std::vector<std::wstring>& out) {
-    HKEY k = nullptr;
-    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, sub.c_str(), 0, KEY_QUERY_VALUE, &k) != ERROR_SUCCESS) return false;
-    DWORD type = 0, len = 0;
-    bool ok = RegQueryValueExW(k, name.c_str(), nullptr, &type, nullptr, &len) == ERROR_SUCCESS && type == REG_MULTI_SZ;
-    std::vector<wchar_t> buf(len / sizeof(wchar_t) + 2, 0);
-    if (ok) ok = RegQueryValueExW(k, name.c_str(), nullptr, &type, (BYTE*)buf.data(), &len) == ERROR_SUCCESS;
-    RegCloseKey(k);
-    if (!ok) return false;
-    for (const wchar_t* p = buf.data(); *p; p += wcslen(p) + 1) out.emplace_back(p);
-    return true;
-}
-
 static int WriteOne(const std::wstring& guid, const std::wstring& name, const std::wstring& kind, const std::wstring& data) {
     std::wstring sub = FxSubKey(guid);
     AccessGuard guard;
@@ -234,17 +219,100 @@ static int WriteOne(const std::wstring& guid, const std::wstring& name, const st
     return rc == ERROR_SUCCESS ? 0 : 1;
 }
 
+// Remove Diviora from every effect value of one endpoint except `keep` (single slot).
+// Single-slot values that are exactly Diviora are deleted; lists keep their other entries.
+static int StripDiviora(HKEY k, const std::wstring& keep) {
+    int changed = 0;
+    std::vector<std::wstring> names;
+    for (DWORD i = 0;; ++i) {
+        wchar_t name[256]; DWORD nameLen = 256;
+        LONG rc = RegEnumValueW(k, i, name, &nameLen, nullptr, nullptr, nullptr, nullptr);
+        if (rc == ERROR_NO_MORE_ITEMS) break;
+        if (rc == ERROR_SUCCESS) names.emplace_back(name);
+    }
+    for (const auto& n : names) {
+        if (!keep.empty() && _wcsicmp(n.c_str(), keep.c_str()) == 0) continue;
+        DWORD type = 0, len = 0;
+        if (RegQueryValueExW(k, n.c_str(), nullptr, &type, nullptr, &len) != ERROR_SUCCESS) continue;
+        if (type != REG_SZ && type != REG_MULTI_SZ) continue;
+        std::vector<wchar_t> buf(len / sizeof(wchar_t) + 2, 0);
+        if (RegQueryValueExW(k, n.c_str(), nullptr, &type, (BYTE*)buf.data(), &len) != ERROR_SUCCESS) continue;
+        if (type == REG_SZ) {
+            if (_wcsicmp(buf.data(), kDivioraClsid) == 0 && RegDeleteValueW(k, n.c_str()) == ERROR_SUCCESS) {
+                std::wcout << L"    removed Diviora from " << n << std::endl; ++changed;
+            }
+            continue;
+        }
+        std::vector<std::wstring> items; bool had = false;
+        for (const wchar_t* p = buf.data(); *p; p += wcslen(p) + 1) {
+            if (_wcsicmp(p, kDivioraClsid) == 0) had = true; else items.emplace_back(p);
+        }
+        if (!had) continue;
+        LONG rc;
+        if (items.empty()) rc = RegDeleteValueW(k, n.c_str());
+        else {
+            std::vector<wchar_t> out;
+            for (const auto& it : items) { out.insert(out.end(), it.begin(), it.end()); out.push_back(L'\0'); }
+            out.push_back(L'\0');
+            rc = RegSetValueExW(k, n.c_str(), 0, REG_MULTI_SZ, (const BYTE*)out.data(), (DWORD)(out.size() * sizeof(wchar_t)));
+        }
+        if (rc == ERROR_SUCCESS) { std::wcout << L"    removed Diviora from list " << n << std::endl; ++changed; }
+    }
+    return changed;
+}
+
+// Old Diviora versions left entries on other playback devices (e.g. VB-Audio Cable),
+// where Windows still created Diviora. Remove them so only the chosen speakers use it.
+static void CleanOtherEndpoints(const std::wstring& target) {
+    const wchar_t* root = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\MMDevices\\Audio\\Render";
+    HKEY r = nullptr;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, root, 0, KEY_ENUMERATE_SUB_KEYS, &r) != ERROR_SUCCESS) return;
+    std::vector<std::wstring> guids;
+    for (DWORD i = 0;; ++i) {
+        wchar_t name[128]; DWORD len = 128;
+        LONG rc = RegEnumKeyExW(r, i, name, &len, nullptr, nullptr, nullptr, nullptr);
+        if (rc == ERROR_NO_MORE_ITEMS) break;
+        if (rc == ERROR_SUCCESS) guids.emplace_back(name);
+    }
+    RegCloseKey(r);
+    for (const auto& g : guids) {
+        if (_wcsicmp(g.c_str(), target.c_str()) == 0) continue;
+        std::wstring sub = FxSubKey(g);
+        // Read-only look first: only touch endpoints that actually mention Diviora.
+        HKEY q = nullptr; bool mentions = false;
+        if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, sub.c_str(), 0, KEY_QUERY_VALUE, &q) != ERROR_SUCCESS) continue;
+        for (DWORD i = 0; !mentions; ++i) {
+            wchar_t name[256]; DWORD nameLen = 256, type = 0; BYTE data[4096]; DWORD dataLen = sizeof(data);
+            LONG rc = RegEnumValueW(q, i, name, &nameLen, nullptr, &type, data, &dataLen);
+            if (rc == ERROR_NO_MORE_ITEMS) break;
+            if (rc != ERROR_SUCCESS || (type != REG_SZ && type != REG_MULTI_SZ)) continue;
+            const wchar_t* w = (const wchar_t*)data; size_t n = dataLen / sizeof(wchar_t);
+            std::wstring all(w, n);
+            for (auto& ch : all) ch = towupper(ch);
+            if (all.find(L"D1B100A1-8888-4444-9999-000000000001") != std::wstring::npos) mentions = true;
+        }
+        RegCloseKey(q);
+        if (!mentions) continue;
+        AccessGuard guard; HKEY k = nullptr;
+        if (OpenFxForWrite(sub, guard, &k) != ERROR_SUCCESS) { std::wcerr << L"[!] Could not clean " << g << std::endl; continue; }
+        std::wcout << L"[i] Cleaning old Diviora entries on other device " << g << std::endl;
+        StripDiviora(k, L"");
+        RegCloseKey(k);
+        guard.Restore();
+    }
+}
+
 static int Bind() {
-    std::wcout << L"=== Diviora Single-Slot Injector (StreamEffect only) ===" << std::endl;
+    std::wcout << L"=== Diviora binder (Equalizer APO method: post-mix effect slot ,7) ===" << std::endl;
     std::wstring guid, name;
     if (!GetDefaultEndpoint(guid, name)) {
         std::wcerr << L"[-] Could not get default render endpoint (is the Windows Audio service running?). No changes made." << std::endl;
         return 1;
     }
     std::wstring sub = FxSubKey(guid);
-    const std::wstring compositeName = std::wstring(kFxPropsRoot) + kCompositeStreamSlot;
-    std::vector<std::wstring> composite;
-    const bool isComposite = ReadMultiSz(sub, compositeName, composite);
+    const std::wstring efxName = std::wstring(kFxPropsRoot) + L",7";
+    const std::wstring efxModes = L"{D3993A3F-99C2-4402-B5EC-A92A0367664B},7";
+    static const wchar_t* kDefaultMode = L"{C18E2F7E-933D-4965-B7D1-1EEF228D2AF3}";
 
     AccessGuard guard;
     HKEY k = nullptr;
@@ -253,30 +321,29 @@ static int Bind() {
         std::wcerr << L"[-] Cannot open FxProperties for writing (err=" << rc << L"). No changes made." << std::endl;
         return 1;
     }
-    LONG r1;
-    if (isComposite) {
-        // Composite driver (Windows 10 1703+ DCH): Windows reads the ,13 list, not ,5.
-        // Put Diviora first and keep every existing stream effect (e.g. Waves).
-        std::vector<wchar_t> buf;
-        auto add = [&](const std::wstring& item) { buf.insert(buf.end(), item.begin(), item.end()); buf.push_back(L'\0'); };
-        add(kDivioraClsid);
-        for (const auto& c : composite) if (_wcsicmp(c.c_str(), kDivioraClsid) != 0) add(c);
-        buf.push_back(L'\0');
-        r1 = RegSetValueExW(k, compositeName.c_str(), 0, REG_MULTI_SZ, (const BYTE*)buf.data(), (DWORD)(buf.size() * sizeof(wchar_t)));
-        std::wcout << L"[i] Composite stream effects: Diviora + " << composite.size() << L" existing entr" << (composite.size() == 1 ? L"y" : L"ies") << L" kept." << std::endl;
-    } else {
-        std::wstring slot = std::wstring(kFxPropsRoot) + kStreamEffectSlot;
-        r1 = RegSetValueExW(k, slot.c_str(), 0, REG_SZ, (const BYTE*)kDivioraClsid, (DWORD)((wcslen(kDivioraClsid) + 1) * sizeof(wchar_t)));
+    // Same as Equalizer APO 1.4.2 (INSTALL_SFX_EFX, post-mix): its CLSID goes into the
+    // single endpoint-effect slot ,7; the composite lists ,13/,14/,15 are left as the
+    // driver made them (Windows did not create Diviora from the composite list).
+    StripDiviora(k, efxName);
+    LONG r1 = RegSetValueExW(k, efxName.c_str(), 0, REG_SZ, (const BYTE*)kDivioraClsid, (DWORD)((wcslen(kDivioraClsid) + 1) * sizeof(wchar_t)));
+    LONG r2 = ERROR_SUCCESS;
+    DWORD t = 0, l = 0;
+    if (RegQueryValueExW(k, efxModes.c_str(), nullptr, &t, nullptr, &l) != ERROR_SUCCESS) {
+        std::vector<wchar_t> m(kDefaultMode, kDefaultMode + wcslen(kDefaultMode));
+        m.push_back(L'\0'); m.push_back(L'\0');
+        r2 = RegSetValueExW(k, efxModes.c_str(), 0, REG_MULTI_SZ, (const BYTE*)m.data(), (DWORD)(m.size() * sizeof(wchar_t)));
     }
-    DWORD zero = 0;
-    LONG r2 = RegSetValueExW(k, kDisableSysFxName, 0, REG_DWORD, (const BYTE*)&zero, sizeof(zero));
+    // Force-enable enhancements exactly like Equalizer APO: delete the "disabled" value.
+    LONG r3 = RegDeleteValueW(k, kDisableSysFxName);
+    if (r3 == ERROR_FILE_NOT_FOUND) r3 = ERROR_SUCCESS;
     RegCloseKey(k);
     guard.Restore();   // original owner and permissions back
-    if (r1 != ERROR_SUCCESS || r2 != ERROR_SUCCESS) {
-        std::wcerr << L"[-] Value write failed (r1=" << r1 << L" r2=" << r2 << L")." << std::endl;
+    if (r1 != ERROR_SUCCESS || r2 != ERROR_SUCCESS || r3 != ERROR_SUCCESS) {
+        std::wcerr << L"[-] Value write failed (r1=" << r1 << L" r2=" << r2 << L" r3=" << r3 << L")." << std::endl;
         return 1;
     }
-    std::wcout << L"[+] Bound (stream effect" << (isComposite ? L", composite ,13" : L", ,5") << L") to: " << name << L" [" << guid << L"]" << std::endl;
+    std::wcout << L"[+] Bound (post-mix slot ,7) to: " << name << L" [" << guid << L"]" << std::endl;
+    CleanOtherEndpoints(guid);
     std::wcout << L"[+] Original registry permissions restored." << std::endl;
     return 0;
 }

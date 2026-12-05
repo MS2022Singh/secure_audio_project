@@ -359,7 +359,7 @@ pub fn audio_diagnosis() -> Result<String, String> {
             Err(_) => out.push("Engine events: none yet (this engine version does not write them, or it has not been loaded since the update).".into()),
         }
         out.push(String::new());
-        out.push("How to read this: the default speakers should show \"Diviora in slots\" (e.g. ,5 or ,13) and enhancements ON; \
+        out.push("How to read this: the default speakers should show \"Diviora in slots\" (,7, the post-mix slot Equalizer APO also uses) and enhancements ON; other devices should not list Diviora; \
                   the status should show process_calls rising while music plays. instances > 0 with locked = 0 means Windows created \
                   Diviora but never connected it to a playing stream.".into());
     }
