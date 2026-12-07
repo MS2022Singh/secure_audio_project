@@ -2022,7 +2022,8 @@ pub fn platform_info() -> serde_json::Value {
     })
 }
 
-#[cfg(test)]
+// The phone check; on Windows it would open the audio device inside the parallel test runner.
+#[cfg(all(test, not(windows)))]
 mod player_check_tests {
     #[test]
     fn reports_an_audible_configuration() {
