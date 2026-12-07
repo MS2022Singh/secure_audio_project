@@ -113,6 +113,10 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         cols = [r["name"] for r in c.execute("PRAGMA table_info(licenses)")]
         if "device_pubkey" not in cols:
             c.execute("ALTER TABLE licenses ADD COLUMN device_pubkey TEXT")
+        # Installation details for the developer's overview (metadata only).
+        for col, typ in (("last_seen", "INTEGER"), ("app_version", "TEXT"), ("platform", "TEXT"), ("config_version", "INTEGER")):
+            if col not in cols:
+                c.execute(f"ALTER TABLE licenses ADD COLUMN {col} {typ}")
 
     # ------------------------------------------------------------------ helpers
     def new_key(prefix: str) -> str:
@@ -166,6 +170,23 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
             c.execute("INSERT INTO security_events (at, kind, detail, device, license_key) VALUES (?,?,?,?,?)",
                       (now, kind, detail[:200], tag, license_key))
             c.execute("DELETE FROM security_events WHERE id <= (SELECT MAX(id) FROM security_events) - 5000")
+
+    def client_info(user_agent: str) -> tuple:
+        """'Diviora/0.3.61 (android)' -> ('0.3.61', 'android'); anything else -> ('', '')."""
+        ua = (user_agent or "").strip()
+        if not ua.startswith("Diviora/"):
+            return "", ""
+        ver, _, rest = ua[len("Diviora/"):].partition(" ")
+        plat = rest.strip("() ")[:20]
+        ok = lambda t: all(ch.isalnum() or ch in ".-_" for ch in t)
+        return (ver[:20] if ok(ver) else ""), (plat if ok(plat) else "")
+
+    def seen(license_key: str, user_agent: str, config_version: Optional[int] = None):
+        ver, plat = client_info(user_agent)
+        with db() as c:
+            c.execute("UPDATE licenses SET last_seen=?, app_version=COALESCE(NULLIF(?, ''), app_version), "
+                      "platform=COALESCE(NULLIF(?, ''), platform), config_version=COALESCE(?, config_version) WHERE license_key=?",
+                      (int(time.time()), ver, plat, config_version, license_key))
 
     def require_admin(authorization: str = Header(default="")):
         if not hmac.compare_digest(authorization.removeprefix("Bearer ").strip(), s.admin_token):
@@ -232,7 +253,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         return {"status": "online", "service": "diviora"}
 
     @app.post("/api/v3/activate")
-    def activate(p: Activate):
+    def activate(p: Activate, user_agent: str = Header(default="")):
         key = p.license_key.strip().upper()
         with db() as c:
             row = c.execute("SELECT * FROM licenses WHERE license_key=?", (key,)).fetchone()
@@ -254,10 +275,11 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
                 c.execute("UPDATE licenses SET device_pubkey=? WHERE license_key=?", (pk, key))
                 c.execute("DELETE FROM config_keys WHERE license_key=?", (key,))
             row = c.execute("SELECT * FROM licenses WHERE license_key=?", (key,)).fetchone()
+        seen(key, user_agent)
         return session_response(row)
 
     @app.post("/api/v3/redeem")
-    def redeem(p: Redeem):
+    def redeem(p: Redeem, user_agent: str = Header(default="")):
         token = p.invite_token.strip().upper()
         with db() as c:
             inv = c.execute("SELECT * FROM invites WHERE token=?", (token,)).fetchone()
@@ -272,11 +294,13 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
                       (key, p.device_id, now, now + inv["days"] * 86400, f"invite {token}", valid_pubkey(p.device_pubkey)))
             c.execute("UPDATE invites SET redeemed_by=? WHERE token=?", (key, token))
             row = c.execute("SELECT * FROM licenses WHERE license_key=?", (key,)).fetchone()
+        seen(key, user_agent)
         return session_response(row)
 
     @app.get("/api/v3/config")
-    def get_config(since: int = 0, who=Depends(require_session)):
+    def get_config(since: int = 0, who=Depends(require_session), user_agent: str = Header(default="")):
         license_key, _device = who
+        seen(license_key, user_agent, max(0, int(since)))
         with db() as c:
             row = c.execute("SELECT * FROM configs ORDER BY version DESC LIMIT 1").fetchone()
             if not row:
@@ -386,6 +410,49 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
             rows = c.execute("SELECT id, at, kind, detail, device, license_key FROM security_events WHERE id>? "
                              "ORDER BY id DESC LIMIT 200", (since,)).fetchall()
         return {"events": [dict(r) for r in rows]}
+
+    @app.get("/api/v3/admin/overview", dependencies=[Depends(require_admin)])
+    def overview():
+        """Every licence with its installation details, plus totals (no configuration data)."""
+        now = int(time.time())
+        with db() as c:
+            latest = c.execute("SELECT MAX(version) AS v FROM configs").fetchone()["v"] or 0
+            rows = [dict(r) for r in c.execute(
+                "SELECT license_key, created_at, expires_at, revoked, note, (device_id IS NOT NULL) AS activated, "
+                "last_seen, app_version, platform, config_version FROM licenses ORDER BY COALESCE(last_seen, 0) DESC, created_at DESC")]
+            alerts = {r["license_key"]: r["n"] for r in c.execute(
+                "SELECT license_key, COUNT(*) AS n FROM security_events WHERE license_key IS NOT NULL AND at>? GROUP BY license_key",
+                (now - 30 * 86400,))}
+            alerts_7d = c.execute("SELECT COUNT(*) AS n FROM security_events WHERE at>?", (now - 7 * 86400,)).fetchone()["n"]
+            invites_open = c.execute("SELECT COUNT(*) AS n FROM invites WHERE redeemed_by IS NULL").fetchone()["n"]
+        for r in rows:
+            r["status"] = ("revoked" if r["revoked"] else "expired" if r["expires_at"] < now
+                           else "not activated" if not r["activated"] else "active")
+            r["online_24h"] = bool(r["last_seen"] and now - r["last_seen"] < 86400)
+            r["config_current"] = bool(latest and (r["config_version"] or 0) >= latest)
+            r["alerts_30d"] = alerts.get(r["license_key"], 0)
+        def count(f):
+            return sum(1 for r in rows if f(r))
+        versions: dict = {}
+        platforms: dict = {}
+        for r in rows:
+            if r["status"] == "active":
+                versions[r["app_version"] or "unknown"] = versions.get(r["app_version"] or "unknown", 0) + 1
+                platforms[r["platform"] or "unknown"] = platforms.get(r["platform"] or "unknown", 0) + 1
+        return {
+            "latest_config_version": latest,
+            "totals": {
+                "licences": len(rows), "active": count(lambda r: r["status"] == "active"),
+                "online_24h": count(lambda r: r["online_24h"]),
+                "seen_7d": count(lambda r: r["last_seen"] and now - r["last_seen"] < 7 * 86400),
+                "not_activated": count(lambda r: r["status"] == "not activated"),
+                "expired": count(lambda r: r["status"] == "expired"), "revoked": count(lambda r: r["status"] == "revoked"),
+                "config_outdated": count(lambda r: r["status"] == "active" and latest and not r["config_current"]),
+                "expiring_14d": count(lambda r: r["status"] == "active" and r["expires_at"] - now < 14 * 86400),
+                "open_invites": invites_open, "alerts_7d": alerts_7d,
+            },
+            "versions": versions, "platforms": platforms, "licences": rows[:500],
+        }
 
     @app.get("/api/v3/admin/devices", dependencies=[Depends(require_admin)])
     def devices():

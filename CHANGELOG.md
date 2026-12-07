@@ -3,6 +3,15 @@
 ## Latest test build
 
 - **Phone:**
+  - The configuration's main device section and its surround routing (folded down to stereo) are now used, so the sound changes as on the PC.
+  - Verify and Audio Diagnosis work on phones.
+- **Analysis panel:** live frequency-response graph.
+- **Developer:**
+  - Active Installations overview.
+  - Graded security alerts.
+  - Processed audio and video downloads in the Video & URL player.
+
+- **Phone:**
   - The player now applies the configuration. Device blocks are no longer skipped.
   - Lock Config works, with the configuration stored encrypted on the phone.
   - The app no longer sits under the status bar or the navigation bar.

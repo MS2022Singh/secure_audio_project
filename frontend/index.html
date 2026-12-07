@@ -116,6 +116,14 @@
         .now-row { display: flex; align-items: center; gap: 18px; margin-bottom: 18px; }
         .now-art { width: 72px; height: 72px; border-radius: 14px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; font-size: 30px;
                    background: conic-gradient(from 210deg, #1db954, #7c4dff, #1db954); box-shadow: 0 10px 26px rgba(29,185,84,0.25); }
+        .install-totals { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px; margin-bottom: 12px; }
+        .install-totals .t { background: var(--card-bg-2); border: 1px solid var(--border-color); border-radius: 10px; padding: 8px 10px; }
+        .install-totals .t b { display: block; font-size: 18px; color: #fff; }
+        .install-totals .t span { font-size: 11px; color: var(--text-muted); }
+        .install-totals .t.warn b { color: #ffb3bd; }
+        .install-row { display: grid; grid-template-columns: 1.4fr 0.8fr 0.8fr 1fr 0.9fr; gap: 8px; padding: 7px 0; border-bottom: 1px solid var(--border-color); align-items: center; }
+        .install-row.head { color: var(--text-muted); font-size: 11px; text-transform: uppercase; letter-spacing: .05em; }
+        @media (max-width: 700px) { .install-row { grid-template-columns: 1.3fr 0.9fr 1fr; } .install-row .opt { display: none; } }
         /* Shown only after the developer password: never to consumers. */
         body:not(.dev) .dev-only { display: none !important; }
         /* Windows audio engine tools: not on phones. */
@@ -261,6 +269,11 @@
                     </div>
                     <input type="file" id="mediaVideoInput" style="display:none;" accept="video/*,audio/*,.mkv,.mp4,.webm,.mov,.mp3,.m4a,.wav,.flac,.ogg" />
                     <div id="lblMediaProcessing" style="font-size: 12.5px; color: var(--text-muted); margin-top: 10px;"></div>
+                    <div class="dev-only" id="boxMediaExport" style="display: flex; gap: 10px; flex-wrap: wrap; margin-top: 10px;">
+                        <button class="btn-outline-green" id="btnExportMediaAudio" title="Developer only: the sound of the opened file or link with your configuration and watermark, as WAV">📥 Download processed audio</button>
+                        <button class="btn-outline-green" id="btnExportMediaVideo" title="Developer only: the video with processed sound (WebM); recorded in real time">🎬 Download processed video</button>
+                        <span id="lblMediaExport" style="font-size: 12px; color: var(--text-muted); align-self: center;"></span>
+                    </div>
                     <div class="media-tools" id="boxMediaTools" style="display: none;">
                         <label style="font-size: 12.5px;">Speed</label>
                         <select id="selVideoSpeed"><option value="0.5">0.5×</option><option value="0.75">0.75×</option><option value="1" selected>1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option></select>
@@ -378,8 +391,8 @@
                     </div>
 
                     <div style="display: flex; flex-wrap: wrap; gap: 12px; margin-top: 18px;">
-                        <button class="btn-outline-green win-only" id="btnVerifySystemAudio">🔍 Verify System Audio</button>
-                        <button class="btn-outline-green win-only" id="btnAudioDiagnosis">🩺 Audio Diagnosis</button>
+                        <button class="btn-outline-green" id="btnVerifySystemAudio">🔍 Verify System Audio</button>
+                        <button class="btn-outline-green" id="btnAudioDiagnosis">🩺 Audio Diagnosis</button>
                         <button class="btn-outline-green win-only" id="btnExportPs1Script">🛠️ Repair Engine</button>
                     </div>
                     <details style="margin-top: 14px;">
@@ -539,6 +552,15 @@
                 </div>
 
                 <div class="section-title" id="secUsers"><span class="num">04</span> Users &amp; publishing</div>
+                <div class="card" id="cardInstallations">
+                    <div style="display:flex; align-items:center; gap:10px; margin-bottom: 10px;">
+                        <h3 style="margin: 0; flex: 1;">📊 Active Installations</h3>
+                        <button class="btn-dark" id="btnRefreshInstalls" style="padding: 6px 12px; font-size: 12px;">Refresh</button>
+                    </div>
+                    <div id="boxInstallTotals" class="install-totals"></div>
+                    <div id="boxInstallList" style="font-size: 12.5px; max-height: 320px; overflow: auto;"></div>
+                    <div id="lblInstallNote" style="font-size: 12px; color: var(--text-muted); margin-top: 8px; line-height: 1.5;"></div>
+                </div>
                 <div class="card">
                     <h3 style="margin: 0 0 8px 0;">📡 Publish to Users (end-to-end encrypted)</h3>
                     <p style="font-size: 12.5px; color: var(--text-muted); margin: 0 0 12px 0; line-height: 1.5;">Sends the current configuration only to your own licence server, encrypted separately for each activated device (one licence = one device). The server stores only the encrypted form and cannot read it; a device can only open the copy made for it. Nothing is sent until you press Publish.</p>
@@ -1001,6 +1023,7 @@
                     refreshPublishStatus(true);
                     refreshLicenceState('developer');
                     loadSecurityAlerts();
+                    loadInstallations();
                 } else {
                     document.getElementById('lblMasterAuthError').innerText = "Invalid Access Token";
                 }
@@ -1020,6 +1043,11 @@
             invite_reused: 'Used invite token tried again',
             unknown_licence: 'Unknown licence key tried',
         };
+        const ALERT_LEVEL = {
+            locked_config_tampered: 'high', debugger_detected: 'high', admin_token_rejected: 'high', developer_files_tampered: 'high',
+            dev_password_lockout: 'medium', licence_other_device: 'medium', unknown_licence: 'low', invite_reused: 'low',
+        };
+        const LEVEL_COLOR = { high: '#ff6b81', medium: '#ffb86b', low: '#9aa3b8' };
         async function loadSecurityAlerts() {
             const box = document.getElementById('boxSecurityAlerts');
             try {
@@ -1030,9 +1058,15 @@
                 ].sort((a, b) => b.at - a.at);
                 let seen = 0; try { seen = Number(localStorage.getItem('divioraAlertsSeen') || 0); } catch (e) {}
                 const fresh = all.filter(e => e.at > seen);
-                box.innerHTML = (all.length ? all.slice(0, 100).map(e =>
-                    `<div style="padding:6px 0;border-bottom:1px solid var(--border-color);${e.at > seen ? 'color:#ffb3bd;' : ''}">` +
-                    `${e.at > seen ? '● ' : ''}<b>${esc(ALERT_NAMES[e.kind] || e.kind)}</b> · ${esc(new Date(e.at * 1000).toLocaleString())} · ${esc(e.where)}</div>`).join('')
+                const month = all.filter(e => e.at > Date.now() / 1000 - 30 * 86400);
+                const lv = (l) => month.filter(e => (ALERT_LEVEL[e.kind] || 'low') === l).length;
+                const summary = `<div style="margin-bottom:8px;">Last 30 days: ` +
+                    ['high', 'medium', 'low'].map(l => `<span style="color:${LEVEL_COLOR[l]};font-weight:700;">${l} ${lv(l)}</span>`).join(' · ') + `</div>`;
+                box.innerHTML = summary + (all.length ? all.slice(0, 100).map(e => {
+                    const l = ALERT_LEVEL[e.kind] || 'low';
+                    return `<div style="padding:6px 0;border-bottom:1px solid var(--border-color);${e.at > seen ? 'background:rgba(255,107,129,0.06);' : ''}">` +
+                    `<span style="color:${LEVEL_COLOR[l]};font-weight:700;text-transform:uppercase;font-size:10.5px;">${l}</span> ${e.at > seen ? '● ' : ''}<b>${esc(ALERT_NAMES[e.kind] || e.kind)}</b> · ${esc(new Date(e.at * 1000).toLocaleString())} · ${esc(e.where)}</div>`;
+                }).join('')
                     : '<div style="color:var(--text-muted);">No security alerts.</div>') +
                     (r.note ? `<div style="color:var(--text-muted);margin-top:8px;">${esc(r.note)}</div>` : '');
                 const banner = document.getElementById('boxSecurityBanner');
@@ -1048,6 +1082,45 @@
             } catch (err) { box.innerText = String(err); }
         }
         document.getElementById('btnRefreshAlerts').addEventListener('click', loadSecurityAlerts);
+
+        // Active installations (developer only): totals and one row per licence, automatic.
+        function ago(t) {
+            if (!t) return 'never';
+            const s = Math.max(0, Date.now() / 1000 - t);
+            return s < 120 ? 'just now' : s < 7200 ? Math.round(s / 60) + ' min ago' : s < 172800 ? Math.round(s / 3600) + ' h ago' : Math.round(s / 86400) + ' days ago';
+        }
+        async function loadInstallations() {
+            const totals = document.getElementById('boxInstallTotals'), list = document.getElementById('boxInstallList');
+            try {
+                const r = await invokeCmd('users_overview');
+                const d = r.this_device;
+                const tile = (n, label, warn) => `<div class="t${warn && n ? ' warn' : ''}"><b>${htmlEsc(n)}</b><span>${htmlEsc(label)}</span></div>`;
+                let html = '';
+                const o = r.overview;
+                if (o) {
+                    const t = o.totals;
+                    html = tile(t.active, 'active licences') + tile(t.online_24h, 'online (24 h)') + tile(t.seen_7d, 'seen (7 days)') +
+                        tile(t.not_activated, 'not activated') + tile(t.expiring_14d, 'expiring in 14 days', true) + tile(t.expired, 'expired') +
+                        tile(t.revoked, 'revoked') + tile(t.config_outdated, 'old configuration', true) + tile(t.open_invites, 'unused invites') +
+                        tile(t.alerts_7d, 'security alerts (7 d)', true);
+                    const vers = Object.entries(o.versions).map(([v, n]) => `${v}: ${n}`).join(' · ');
+                    const plats = Object.entries(o.platforms).map(([p, n]) => `${p}: ${n}`).join(' · ');
+                    list.innerHTML = `<div style="color:var(--text-muted);margin-bottom:6px;">App versions: ${htmlEsc(vers || '–')} &nbsp;|&nbsp; Platforms: ${htmlEsc(plats || '–')} &nbsp;|&nbsp; Latest configuration: v${o.latest_config_version}</div>` +
+                        `<div class="install-row head"><span>Licence</span><span>Status</span><span class="opt">Version</span><span>Last contact</span><span class="opt">Config</span></div>` +
+                        o.licences.map(l => `<div class="install-row"><span title="${htmlEsc(l.note || '')}">${htmlEsc(l.license_key)}${l.alerts_30d ? ' <span style="color:#ffb3bd;">⚠ ' + l.alerts_30d + '</span>' : ''}</span>` +
+                            `<span style="color:${l.status === 'active' ? 'var(--primary-green)' : 'var(--text-muted)'};">${l.online_24h ? '● ' : ''}${htmlEsc(l.status)}</span>` +
+                            `<span class="opt">${htmlEsc((l.app_version || '–') + (l.platform ? ' · ' + l.platform : ''))}</span>` +
+                            `<span>${ago(l.last_seen)}</span><span class="opt">${l.config_version ? 'v' + l.config_version + (l.config_current ? ' ✔' : ' (old)') : '–'}</span></div>`).join('');
+                } else {
+                    list.innerHTML = '';
+                }
+                html += tile(d.app_version, 'this device: app') + tile(d.platform, 'this device: system') + tile(d.config, 'this device: configuration');
+                totals.innerHTML = html;
+                document.getElementById('lblInstallNote').innerText = r.note || 'Updated automatically every 2 minutes while the developer panel is open. Only metadata is shown: no configuration, passwords or personal data.';
+            } catch (err) { list.innerText = String(err); }
+        }
+        document.getElementById('btnRefreshInstalls').addEventListener('click', loadInstallations);
+        setInterval(() => { if (isMasterAuthenticated) loadInstallations(); }, 120000);
         setInterval(() => { if (isMasterAuthenticated) loadSecurityAlerts(); }, 120000);
 
         // Reset Password
@@ -1364,6 +1437,7 @@
             const ytBox = document.getElementById('boxYouTube');
             const yt = document.getElementById('ytFrame');
             let blobUrl = null;
+            let mediaFile = null, mediaUrl = null; // what is open, for the developer's exports
             async function showProcessing() {
                 try { const st = await invokeCmd('media_processing_status'); document.getElementById('lblMediaProcessing').innerText = st.text || (st.processed ? '●' : '');
                       document.getElementById('lblMediaProcessing').style.color = st.processed ? 'var(--primary-green)' : 'var(--text-muted)'; } catch (e) {}
@@ -1405,6 +1479,7 @@
                 const f = e.target.files && e.target.files[0];
                 if (!f) return;
                 closeMedia();
+                mediaFile = f; mediaUrl = null;
                 blobUrl = URL.createObjectURL(f);
                 await playVideoSrc(blobUrl);
                 e.target.value = '';
@@ -1416,6 +1491,7 @@
                 const u = document.getElementById('txtMediaUrl').value.trim();
                 if (!/^https:\/\//i.test(u)) { alert("Paste a link that starts with https://"); return; }
                 closeMedia();
+                mediaFile = null; mediaUrl = u;
                 const id = youTubeId(u);
                 if (id && /^[A-Za-z0-9_-]{6,20}$/.test(id)) {
                     await stopAudioPlayer();
@@ -1424,6 +1500,78 @@
                     showProcessing();
                 } else {
                     await playVideoSrc(u);
+                }
+            });
+            // Developer exports: processed sound (WAV) and processed video (WebM, recorded in real time).
+            const exportLbl = document.getElementById('lblMediaExport');
+            async function processedMedia(wantAudio) {
+                if (mediaFile) {
+                    exportLbl.innerText = '⏳ Reading the file…';
+                    const data = bytesToB64(await mediaFile.arrayBuffer());
+                    exportLbl.innerText = '⏳ Processing (configuration + watermark)…';
+                    return await invokeCmd('export_processed_media', { name: mediaFile.name, dataB64: data, wantAudio });
+                }
+                if (mediaUrl) {
+                    exportLbl.innerText = '⏳ Downloading and processing the link…';
+                    return await invokeCmd('export_processed_media', { name: 'link', url: mediaUrl, wantAudio });
+                }
+                throw new Error('Open a file or play a link first.');
+            }
+            document.getElementById('btnExportMediaAudio').addEventListener('click', async () => {
+                try {
+                    const r = await processedMedia(false);
+                    exportLbl.innerText = '';
+                    alert("Processed audio saved:\n" + r.path + "\n(" + r.summary + ")");
+                } catch (err) { exportLbl.innerText = ''; alert("Export failed: " + err); }
+            });
+            document.getElementById('btnExportMediaVideo').addEventListener('click', async (e) => {
+                const btn = e.currentTarget;
+                if (!mediaFile && !mediaUrl) { alert('Open a video file or play a direct video link first.'); return; }
+                if (typeof MediaRecorder === 'undefined') { alert('Recording video is not supported on this device. Use Download processed audio.'); return; }
+                btn.disabled = true;
+                let ctx = null, v2 = null;
+                try {
+                    const r = await processedMedia(true);
+                    const wav = Uint8Array.from(atob(r.audio_wav_b64), c => c.charCodeAt(0)).buffer;
+                    ctx = new AudioContext();
+                    const buf = await ctx.decodeAudioData(wav);
+                    const dest = ctx.createMediaStreamDestination();
+                    const srcNode = ctx.createBufferSource(); srcNode.buffer = buf; srcNode.connect(dest);
+                    v2 = document.createElement('video');
+                    v2.muted = true; v2.playsInline = true; v2.crossOrigin = 'anonymous';
+                    v2.style.cssText = 'position:fixed;left:-10000px;top:0;width:320px;height:180px;';
+                    document.body.appendChild(v2);
+                    v2.src = mediaFile ? URL.createObjectURL(mediaFile) : mediaUrl;
+                    await new Promise((ok, bad) => { v2.onloadeddata = ok; v2.onerror = () => bad(new Error('this video cannot be read here (a link must allow it; files you open always work)')); });
+                    const vs = v2.captureStream ? v2.captureStream() : v2.mozCaptureStream();
+                    const vtrack = vs.getVideoTracks()[0];
+                    if (!vtrack) throw new Error('no picture in this file: use Download processed audio');
+                    const stream = new MediaStream([vtrack, ...dest.stream.getAudioTracks()]);
+                    const mime = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'].find(m => MediaRecorder.isTypeSupported(m)) || '';
+                    const rec = new MediaRecorder(stream, mime ? { mimeType: mime, videoBitsPerSecond: 4000000 } : {});
+                    const chunks = [];
+                    rec.ondataavailable = (ev) => { if (ev.data && ev.data.size) chunks.push(ev.data); };
+                    const done = new Promise(ok => { rec.onstop = ok; });
+                    rec.start(1000);
+                    await v2.play();
+                    srcNode.start();
+                    const total = v2.duration || buf.duration;
+                    const tick = setInterval(() => { exportLbl.innerText = `🎬 Recording processed video… ${Math.floor(v2.currentTime)} / ${Math.floor(total)} s (keep this screen open)`; }, 500);
+                    await new Promise(ok => { v2.onended = ok; srcNode.onended = () => setTimeout(ok, 300); });
+                    clearInterval(tick);
+                    rec.stop(); await done;
+                    exportLbl.innerText = '⏳ Saving…';
+                    const blob = new Blob(chunks, { type: 'video/webm' });
+                    const path = await invokeCmd('save_processed_video', { stem: r.stem, dataB64: bytesToB64(await blob.arrayBuffer()) });
+                    exportLbl.innerText = '';
+                    alert("Processed video saved:\n" + path + "\nProcessed audio also saved:\n" + r.path);
+                } catch (err) {
+                    exportLbl.innerText = '';
+                    alert("Video export failed: " + (err && err.message ? err.message : err));
+                } finally {
+                    btn.disabled = false;
+                    if (ctx) ctx.close().catch(() => {});
+                    if (v2) { v2.pause(); v2.remove(); }
                 }
             });
             document.getElementById('txtMediaUrl').addEventListener('keydown', (e) => { if (e.key === 'Enter') document.getElementById('btnPlayUrl').click(); });
@@ -1888,7 +2036,7 @@
                 const t = await invokeCmd('audio_diagnosis');
                 lastExplainHtml = `<pre style="white-space:pre-wrap;font-size:12px;line-height:1.45;">${esc(t)}</pre>`;
                 lastReportTitle = "Diviora audio diagnosis";
-                document.getElementById('boxExplain').innerHTML = lastExplainHtml + '<div style="font-size:12px;color:#a7a7a7;margin-top:8px;">Also saved on the Desktop as Diviora_Audio_Diagnosis.txt. Press "Copy text" and paste it to the developer support chat.</div>';
+                document.getElementById('boxExplain').innerHTML = lastExplainHtml + `<div style="font-size:12px;color:#a7a7a7;margin-top:8px;">${document.body.classList.contains('mobile') ? '' : 'Also saved on the Desktop as Diviora_Audio_Diagnosis.txt. '}Press "Copy text" and paste it to the developer support chat.</div>`;
                 openReportModal();
             } catch (err) { alert("Diagnosis failed: " + err); }
         });
@@ -1992,11 +2140,12 @@
         });
 
         document.getElementById('btnVerifySystemAudio').addEventListener('click', async (e) => {
-            if (!confirm("Start playing music (e.g. YouTube) on the default speakers, then press OK.\nDiviora records what the speakers play for 8–45 seconds (depending on the watermark interval) and checks the configuration and the watermark.")) return;
+            const onPhone = document.body.classList.contains('mobile');
+            if (!onPhone && !confirm("Start playing music (e.g. YouTube) on the default speakers, then press OK.\nDiviora records what the speakers play for 8–45 seconds (depending on the watermark interval) and checks the configuration and the watermark.")) return;
             const btn = e.currentTarget;
             const label = btn.innerText;
             btn.disabled = true;
-            btn.innerText = "⏺ Recording the speakers' output…";
+            btn.innerText = onPhone ? "⏳ Testing the player…" : "⏺ Recording the speakers' output…";
             try {
                 const r = await invokeCmd('verify_system_audio');
                 alert(r.summary);

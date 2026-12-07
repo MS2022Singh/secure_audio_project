@@ -286,7 +286,7 @@ pub fn audio_diagnosis(app: tauri::AppHandle) -> Result<String, String> {
     let mut out: Vec<String> = vec![format!("Diviora audio diagnosis  {}  (app {})",
         chrono::Local::now().format("%Y-%m-%d %H:%M"), version)];
     #[cfg(not(windows))]
-    { out.push("Windows only.".into()); }
+    { out.extend(player_check().0); }
     #[cfg(windows)]
     {
         use winreg::enums::*;
@@ -559,6 +559,70 @@ fn system_engine_handles_output() -> bool {
     by_engine && loaded && !device_name.is_empty() && device_name == crate::playback::manager::default_output_name()
 }
 
+/// Phone diagnosis / verification: where the configuration comes from, what the phone player
+/// does with it, and an end-to-end test (test sound through the real player processing).
+/// Reports structure and measurements only, never configuration values.
+pub fn player_check() -> (Vec<String>, bool) {
+    use rodio::Source;
+    let mut out = Vec::new();
+    let uploaded = !compose_apo_payload().trim().is_empty();
+    let locked = LOCAL_LOCKED.lock().unwrap().as_ref().map(|t| !t.trim().is_empty()).unwrap_or(false);
+    let synced = SYNCED_CONFIG.lock().unwrap().as_ref().map(|t| !t.trim().is_empty()).unwrap_or(false);
+    out.push(format!("Configuration in use: {}", if uploaded { "uploaded in this developer session" }
+        else if locked { "locked on this phone" } else if synced { "received from the licence server" } else { "none" }));
+    out.push(format!("Locked on this phone: {}   Equalizer: {}   Watermark: {}",
+        if local_lock_path().exists() { if locked { "yes (opens correctly)" } else { "file present but not loaded" } } else { "no" },
+        if *EQ_ENABLED.lock().unwrap() { "enabled" } else { "disabled" },
+        if watermark_state().lock().unwrap().active { "on" } else { "off" }));
+    let Some(text) = effective_config() else {
+        out.push("✖ No configuration: the player plays unprocessed sound. Upload one and press Lock Config.".into());
+        return (out, false);
+    };
+    let plan = crate::playback::processed::phone_plan(&text, 48000, 2);
+    out.push(format!("Device sections in the configuration: {}. Used on this phone: {}.", plan.blocks,
+        match plan.block { Some(b) => format!("section {} (the one that changes the sound most)", b), None => "lines for all devices".into() }));
+    out.push(format!("Layout: {}", if plan.process_channels > 2 {
+        "7.1 as on the PC, folded down to stereo (the configuration uses centre / surround / LFE channels)" } else { "stereo" }));
+
+    // End to end: 8 s of stereo noise through exactly what the player runs.
+    let sr = 48000u32;
+    let mut seed: u64 = 0x9E3779B97F4A7C15;
+    let mut rnd = || { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; ((seed >> 11) as f64 / (1u64 << 53) as f64) * 2.0 - 1.0 };
+    let input: Vec<f32> = (0..sr as usize * 8 * 2).map(|_| (rnd() * 0.1) as f32).collect();
+    let src = rodio::buffer::SamplesBuffer::new(2, sr, input.clone());
+    let processed = crate::playback::processed::ProcessedSource::new(src, &text);
+    let _ = processed.channels();
+    let output: Vec<f32> = processed.collect();
+    let skip = sr as usize;
+    let chan = |b: &[f32], c: usize| -> Vec<f64> { b.iter().skip(skip * 2 + c).step_by(2).map(|v| *v as f64).collect() };
+    let rms = |v: &[f64]| (v.iter().map(|x| x * x).sum::<f64>() / v.len().max(1) as f64).sqrt();
+    let mut audible = false;
+    let mut parts = Vec::new();
+    for (c, name) in ["L", "R"].iter().enumerate() {
+        let (i, o) = (chan(&input, c), chan(&output, c));
+        let level = 20.0 * (rms(&o).max(1e-12) / rms(&i).max(1e-12)).log10();
+        let g = diviora_dsp::analysis::band_gains(&i, &o, sr);
+        let (mn, mx) = g.iter().fold((f64::MAX, f64::MIN), |(a, b), (_, x)| (a.min(*x), b.max(*x)));
+        let tone = if mx > mn { mx - mn } else { 0.0 };
+        if level.abs() > 0.5 || tone > 1.0 { audible = true; }
+        parts.push(format!("{} level {:+.1} dB, tone varies {:.1} dB", name, level, tone));
+    }
+    out.push(format!("Test sound through the player: {}.", parts.join("; ")));
+    let wm = diviora_dsp::eqapo::parse(&text, None).stages.into_iter().find_map(|(_, s)| match s {
+        diviora_dsp::eqapo::Stage::Watermark(w) => Some(w), _ => None });
+    let mut wm_ok = true;
+    if let Some(w) = wm {
+        let mono: Vec<f32> = output.chunks(2).map(|f| 0.5 * (f[0] + f.get(1).copied().unwrap_or(0.0))).collect();
+        let d = diviora_dsp::watermark::detect_spec(&mono, sr, &w);
+        wm_ok = d.found;
+        out.push(format!("Watermark in the player's output: {} (score {:.2}).", if d.found { "FOUND" } else { "not found" }, d.score));
+    }
+    if !audible {
+        out.push("✖ The player's output is the same as its input: this configuration makes no audible change on this phone.".into());
+    }
+    (out, audible && wm_ok)
+}
+
 /// Configuration for processing inside the app: the developer's own (developer PC), else
 /// the one published to this device. Some("") never returned.
 fn effective_config() -> Option<String> {
@@ -626,9 +690,47 @@ const MAX_DECODE_SECONDS: usize = 20 * 60;
 
 /// Decode WAV/MP3/FLAC/OGG to interleaved f32 (at most 20 minutes).
 fn decode_audio_file(path: &str) -> Result<(Vec<f32>, u32, u16), String> {
-    use rodio::Source;
     let f = fs::File::open(path).map_err(|e| format!("Cannot open {}: {}", path, e))?;
-    let dec = rodio::Decoder::new(std::io::BufReader::new(f))
+    decode_reader(std::io::BufReader::new(f))
+}
+
+fn is_mp4(b: &[u8]) -> bool { b.len() > 12 && &b[4..8] == b"ftyp" }
+
+/// Decode audio, or the sound of an MP4 / M4A / MOV video (AAC), from memory.
+fn decode_media_bytes(bytes: Vec<u8>) -> Result<(Vec<f32>, u32, u16), String> {
+    // MP4-family files go straight to symphonia: rodio 0.17 panics on some of them.
+    if !is_mp4(&bytes) {
+        if let Ok(r) = decode_reader(std::io::Cursor::new(bytes.clone())) { return Ok(r); }
+    }
+    use symphonia::core::{audio::SampleBuffer, codecs::DecoderOptions, formats::FormatOptions, io::MediaSourceStream, meta::MetadataOptions, probe::Hint};
+    let bad = || "Not a supported file: use WAV, MP3, FLAC, OGG, or an MP4 / M4A / MOV video with AAC sound.".to_string();
+    let mss = MediaSourceStream::new(Box::new(std::io::Cursor::new(bytes)), Default::default());
+    let probed = symphonia::default::get_probe()
+        .format(&Hint::new(), mss, &FormatOptions::default(), &MetadataOptions::default()).map_err(|_| bad())?;
+    let mut format = probed.format;
+    let track = format.tracks().iter().find(|t| t.codec_params.sample_rate.is_some()).ok_or_else(bad)?;
+    let id = track.id;
+    let mut dec = symphonia::default::get_codecs().make(&track.codec_params, &DecoderOptions::default()).map_err(|_| bad())?;
+    let (mut out, mut sr, mut ch) = (Vec::new(), track.codec_params.sample_rate.unwrap_or(48000), 2u16);
+    while let Ok(packet) = format.next_packet() {
+        if packet.track_id() != id { continue; }
+        let Ok(audio) = dec.decode(&packet) else { continue };
+        let spec = *audio.spec();
+        sr = spec.rate;
+        ch = spec.channels.count().max(1) as u16;
+        let mut buf = SampleBuffer::<f32>::new(audio.capacity() as u64, spec);
+        buf.copy_interleaved_ref(audio);
+        out.extend_from_slice(buf.samples());
+        if out.len() > sr as usize * ch as usize * MAX_DECODE_SECONDS { break; }
+    }
+    if out.is_empty() { return Err(bad()); }
+    Ok((out, sr, ch))
+}
+
+/// Decode WAV / MP3 / FLAC / OGG from any reader (at most 20 minutes).
+fn decode_reader<R: std::io::Read + std::io::Seek + Send + Sync + 'static>(r: R) -> Result<(Vec<f32>, u32, u16), String> {
+    use rodio::Source;
+    let dec = rodio::Decoder::new(r)
         .map_err(|_| "Not a supported audio file (WAV, MP3, FLAC or OGG).".to_string())?;
     let ch = dec.channels().max(1);
     let sr = dec.sample_rate().max(1);
@@ -1008,6 +1110,31 @@ pub fn verify_master_password(password: String) -> Result<bool, String> {
     Err(SecurityManager::login_hint())
 }
 
+/// Developer panel: active installations and totals from the licence server, plus this device.
+#[tauri::command]
+pub async fn users_overview(app: AppHandle) -> Result<serde_json::Value, String> {
+    require_developer()?;
+    let this_device = serde_json::json!({
+        "app_version": app.package_info().version.to_string(),
+        "platform": std::env::consts::OS,
+        "activated": diviora_client::state::ClientState::load().is_activated(),
+        "config": if !compose_apo_payload().trim().is_empty() { "uploaded (developer session)" }
+                  else if LOCAL_LOCKED.lock().unwrap().is_some() { "locked on this device" }
+                  else if SYNCED_CONFIG.lock().unwrap().is_some() { "from the licence server" } else { "none" },
+        "engine": if cfg!(windows) { if system_engine_handles_output() { "Windows engine active" } else { "Windows engine not active" } } else { "in-app player" },
+    });
+    let server = tauri::async_runtime::spawn_blocking(|| {
+        let dev = diviora_client::state::developer_credentials()?;
+        Some(diviora_client::server::admin_overview(&dev.server_url, &dev.admin_token))
+    }).await.map_err(|e| e.to_string())?;
+    let (overview, note) = match server {
+        None => (serde_json::Value::Null, "No licence server is set yet, so only this device is shown. Once one is set (section 04), every installation reports its app version, platform, last contact and configuration version here automatically.".to_string()),
+        Some(Ok(v)) => (v, String::new()),
+        Some(Err(e)) => (serde_json::Value::Null, format!("Licence server not reachable: {}", e)),
+    };
+    Ok(serde_json::json!({ "this_device": this_device, "overview": overview, "note": note }))
+}
+
 /// Developer panel: security alerts from this device and, if a licence server is set, from
 /// every user device (metadata only: what happened and when).
 #[tauri::command]
@@ -1089,6 +1216,85 @@ pub fn export_processed_audio_file(source_path: String, _manager: State<'_, Arc<
     ))
 }
 
+/// 16-bit PCM WAV (half the size of float WAV, for handing back to the page).
+fn wav_i16(samples: &[f32], sr: u32, ch: u16) -> Vec<u8> {
+    let data = samples.len() as u32 * 2;
+    let mut v = Vec::with_capacity(44 + data as usize);
+    v.extend_from_slice(b"RIFF"); v.extend_from_slice(&(36 + data).to_le_bytes()); v.extend_from_slice(b"WAVEfmt ");
+    v.extend_from_slice(&16u32.to_le_bytes()); v.extend_from_slice(&1u16.to_le_bytes()); v.extend_from_slice(&ch.to_le_bytes());
+    v.extend_from_slice(&sr.to_le_bytes()); v.extend_from_slice(&(sr * ch as u32 * 2).to_le_bytes());
+    v.extend_from_slice(&(ch * 2).to_le_bytes()); v.extend_from_slice(&16u16.to_le_bytes());
+    v.extend_from_slice(b"data"); v.extend_from_slice(&data.to_le_bytes());
+    for s in samples { v.extend_from_slice(&((s.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes()); }
+    v
+}
+
+fn safe_stem(name: &str) -> String {
+    let stem = std::path::Path::new(name).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    let clean: String = stem.chars().map(|c| if c.is_alphanumeric() || " -_.()".contains(c) { c } else { '_' }).take(80).collect();
+    if clean.trim().is_empty() { "media".into() } else { clean }
+}
+
+/// Save an export: Desktop on Windows, the app library on phones.
+fn save_export(file_name: &str, bytes: &[u8]) -> Result<PathBuf, String> {
+    if cfg!(target_os = "android") {
+        Ok(PathBuf::from(crate::library::add_bytes(file_name, bytes, true)?.path))
+    } else {
+        let out = desktop_file(file_name);
+        fs::write(&out, bytes).map_err(|e| format!("Cannot write {}: {}", out.display(), e))?;
+        Ok(out)
+    }
+}
+
+/// Developer only: processed version (configuration + watermark) of what the Video & URL
+/// player plays: a local video/audio file (sent as base64) or a direct https media link.
+/// YouTube is not supported (its terms do not allow downloading, and the embed gives no
+/// access to the sound). Returns where it was saved, plus the processed sound as a 16-bit
+/// WAV (base64) when `want_audio` is set, so the page can build a processed video from it.
+#[tauri::command]
+pub async fn export_processed_media(name: String, data_b64: Option<String>, url: Option<String>, want_audio: Option<bool>) -> Result<serde_json::Value, String> {
+    require_developer()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let (bytes, label) = match (data_b64, url) {
+            (Some(d), _) => (diviora_dsp::watermark::base64_decode(&d).ok_or("The file could not be transferred.")?, name.clone()),
+            (None, Some(u)) => {
+                let u = u.trim().to_string();
+                let lower = u.to_lowercase();
+                if lower.contains("youtube.com") || lower.contains("youtu.be") || lower.contains("youtube-nocookie.com") {
+                    return Err("YouTube does not allow downloading its videos, and its player gives no access to the sound, so a processed copy cannot be made. Use a file you own (Open video / audio file) or a direct media link.".to_string());
+                }
+                if !lower.starts_with("https://") { return Err("Only https:// links can be downloaded.".into()); }
+                let b = diviora_client::server::get_bytes(&u, 500 * 1024 * 1024)?;
+                let n = u.rsplit('/').next().unwrap_or("media").split('?').next().unwrap_or("media").to_string();
+                (b, n)
+            }
+            _ => return Err("Open a file or paste a link first.".into()),
+        };
+        let (mut samples, sr, ch) = decode_media_bytes(bytes)?;
+        let payload = effective_config().unwrap_or_default();
+        let stages = diviora_dsp::analysis::process_file_samples(&payload, &mut samples, sr, ch as usize);
+        let wav = diviora_dsp::analysis::wav_f32(&samples, sr, ch);
+        let out = save_export(&format!("{}_DIVIORA_PROCESSED.wav", safe_stem(&label)), &wav)?;
+        let audio = if want_audio.unwrap_or(false) { Some(diviora_client::seal::b64(&wav_i16(&samples, sr, ch))) } else { None };
+        Ok(serde_json::json!({
+            "path": out.display().to_string(),
+            "summary": format!("{} stage(s) applied{}, {:.1} s, {} Hz, {} ch", stages,
+                if payload.contains("DivioraWatermark:") { ", watermark embedded" } else { "" },
+                samples.len() as f64 / (sr as f64 * ch as f64), sr, ch),
+            "audio_wav_b64": audio,
+            "stem": safe_stem(&label),
+        }))
+    }).await.map_err(|e| e.to_string())?
+}
+
+/// Developer only: save a processed video recorded by the page (WebM, base64).
+#[tauri::command]
+pub fn save_processed_video(stem: String, data_b64: String) -> Result<String, String> {
+    require_developer()?;
+    let bytes = diviora_dsp::watermark::base64_decode(&data_b64).ok_or("The video could not be transferred.")?;
+    Ok(save_export(&format!("{}_DIVIORA_PROCESSED.webm", safe_stem(&stem)), &bytes)?.display().to_string())
+}
+
 /// Install or repair the system-wide APO (asks for administrator rights).
 #[tauri::command]
 pub fn export_cpp_apo_bootstrap_script() -> Result<String, String> {
@@ -1150,7 +1356,8 @@ pub async fn verify_system_audio() -> Result<serde_json::Value, String> {
     require_developer()?;
     #[cfg(not(windows))]
     {
-        Err("The system-wide check is for Windows. On phones, use Download Processed Audio and the watermark report.".to_string())
+        let (lines, ok) = tauri::async_runtime::spawn_blocking(player_check).await.map_err(|e| e.to_string())?;
+        Ok(serde_json::json!({ "ok": ok, "summary": format!("{}\n\n{}", if ok { "✔ This phone's player applies the configuration." } else { "✖ Problem found:" }, lines.join("\n")) }))
     }
     #[cfg(windows)]
     {
@@ -1770,6 +1977,9 @@ pub fn import_track_b64(name: String, data: String) -> Result<crate::library::Tr
 }
 
 fn import_bytes(name: &str, bytes: &[u8]) -> Result<crate::library::Track, String> {
+    if is_mp4(bytes) {
+        return Err(format!("{}: MP4 / M4A files play in the Video & URL player below.", name));
+    }
     // Must be playable audio.
     rodio::Decoder::new(std::io::Cursor::new(bytes.to_vec()))
         .map_err(|_| format!("{}: not a supported audio file (WAV, MP3, FLAC, OGG).", name))?;
@@ -1810,4 +2020,28 @@ pub fn platform_info() -> serde_json::Value {
         "system_wide_active": system_apo_active(),
         "activated": diviora_client::state::ClientState::load().is_activated(),
     })
+}
+
+#[cfg(test)]
+mod player_check_tests {
+    #[test]
+    fn reports_an_audible_configuration() {
+        *super::STAGED_PROFILE.lock().unwrap() = Some("Filter: ON PK Fc 1000 Hz Gain 9 dB Q 1\n".into());
+        let (lines, ok) = super::player_check();
+        assert!(ok, "{:?}", lines);
+        *super::STAGED_PROFILE.lock().unwrap() = Some("Preamp: 0 dB\n".into());
+        let (lines, ok) = super::player_check();
+        assert!(!ok, "{:?}", lines);
+        *super::STAGED_PROFILE.lock().unwrap() = None;
+    }
+}
+
+#[cfg(test)]
+mod media_decode_tests {
+    #[test]
+    fn decodes_the_sound_of_an_mp4_video() {
+        let Ok(b) = std::fs::read("/tmp/claude-0/-home-user-secure-audio-project/f499a07c-0b80-5e87-94b0-bff467c0ca3f/scratchpad/test.mp4") else { return };
+        let (s, sr, ch) = super::decode_media_bytes(b).expect("mp4 decodes");
+        assert!(s.len() as f64 / sr as f64 / ch as f64 > 2.5, "{} samples", s.len());
+    }
 }

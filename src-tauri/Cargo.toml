@@ -19,6 +19,8 @@ tauri-plugin-apkinstaller = { path = "plugins/apkinstaller" }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 rodio = "0.17"
+# Sound of MP4 / M4A / MOV videos (developer export from the video player).
+symphonia = { version = "0.5", default-features = false, features = ["isomp4", "aac", "mp3", "wav", "flac", "ogg", "vorbis", "pcm"] }
 walkdir = "2.4"
 sha2 = "0.10"
 pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }

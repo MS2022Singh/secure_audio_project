@@ -110,6 +110,7 @@ pub fn run() {
                 #[cfg(mobile)]
                 diviora_client::state::set_base_dir(dir);
             }
+            diviora_client::server::set_app_version(&app.package_info().version.to_string());
             commands::start_background_config_sync();
             security::alerts::start_monitor();
             // Phones: remove the previous update's installer file (no clutter left behind).
@@ -141,6 +142,9 @@ pub fn run() {
             commands::reset_client_token,
             commands::verify_master_password,
             commands::security_alerts,
+            commands::users_overview,
+            commands::export_processed_media,
+            commands::save_processed_video,
             commands::reset_master_password,
             commands::generate_invite_token,
             commands::export_processed_audio_file,

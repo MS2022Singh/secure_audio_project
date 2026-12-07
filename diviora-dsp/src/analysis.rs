@@ -41,7 +41,7 @@ pub fn analyze_with(text: &str, sample_rate: u32, channels: usize, device: Optio
     let cfg = eqapo::parse_with(text, None, &ctx);
     // "*" = a phone (no device names): everything plus the first Device: block, as it plays.
     let stages = match device {
-        Some("*") => cfg.stages_for_portable(),
+        Some("*") => crate::portable::stages_of(&cfg, crate::portable::plan(text, sample_rate, 2).block),
         Some(d) if !d.is_empty() => cfg.stages_for_device(d),
         _ => cfg.stages_for_all_devices(),
     };

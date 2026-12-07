@@ -48,8 +48,17 @@ pub struct Devices {
     pub devices: Vec<DeviceEntry>,
 }
 
+static APP_VERSION: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// The app's version, sent as "Diviora/<version> (<os>)" so the developer's overview shows
+/// which version each installation runs (nothing else is identified by it).
+pub fn set_app_version(v: &str) {
+    let _ = APP_VERSION.set(v.to_string());
+}
+
 fn agent() -> ureq::Agent {
-    let b = ureq::AgentBuilder::new().timeout(Duration::from_secs(20));
+    let ua = format!("Diviora/{} ({})", APP_VERSION.get().map(|s| s.as_str()).unwrap_or("0"), std::env::consts::OS);
+    let b = ureq::AgentBuilder::new().timeout(Duration::from_secs(20)).user_agent(&ua);
     #[cfg(windows)]
     {
         // Windows' own TLS stack and certificate store (Schannel).
@@ -188,12 +197,35 @@ pub fn report_security_event(url: &str, kind: &str, detail: &str, device_id: &st
     Ok(())
 }
 
+/// Developer: every licence with its installation details (version, platform, last seen,
+/// configuration version) and totals.
+pub fn admin_overview(url: &str, admin_token: &str) -> Result<serde_json::Value, String> {
+    let url = secure(url)?;
+    agent().get(&format!("{}/api/v3/admin/overview", url))
+        .set("Authorization", &format!("Bearer {}", admin_token))
+        .call().map_err(err)?.into_json().map_err(|e| e.to_string())
+}
+
 /// Developer: security events recorded by the licence server, newest first.
 pub fn admin_security_events(url: &str, admin_token: &str) -> Result<serde_json::Value, String> {
     let url = secure(url)?;
     agent().get(&format!("{}/api/v3/admin/security-events", url))
         .set("Authorization", &format!("Bearer {}", admin_token))
         .call().map_err(err)?.into_json().map_err(|e| e.to_string())
+}
+
+/// Download a file over HTTPS (at most `max` bytes).
+pub fn get_bytes(url: &str, max: u64) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    if !url.starts_with("https://") { return Err("Only https:// links can be downloaded.".into()); }
+    let resp = agent().get(url).call().map_err(|e| match e {
+        ureq::Error::Status(code, _) => format!("The link answered with error {}.", code),
+        other => format!("Cannot download the link: {}", other),
+    })?;
+    let mut v = Vec::new();
+    resp.into_reader().take(max + 1).read_to_end(&mut v).map_err(|e| e.to_string())?;
+    if v.len() as u64 > max { return Err("The file is too large (over 500 MB).".into()); }
+    Ok(v)
 }
 
 /// Fetch a JSON document (e.g. the app's update manifest). Follows redirects.

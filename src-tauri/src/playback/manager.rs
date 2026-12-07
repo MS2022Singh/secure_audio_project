@@ -208,6 +208,14 @@ impl PlaybackManager {
             if !path.exists() {
                 return self.fail(format!("Audio file not found: {}", path_str));
             }
+            let mut head = [0u8; 12];
+            if let Ok(mut f) = File::open(path) {
+                use std::io::Read;
+                let _ = f.read(&mut head);
+            }
+            if &head[4..8] == b"ftyp" {
+                return self.fail("MP4 / M4A files play in the Video & URL player.".into());
+            }
             let file = File::open(path).map_err(|e| format!("Failed to open file: {}", e))?;
             if let Err(e) = Decoder::new(BufReader::new(file)) {
                 return self.fail(format!("This audio format cannot be played ({}). Use WAV, MP3, FLAC or OGG.", e));

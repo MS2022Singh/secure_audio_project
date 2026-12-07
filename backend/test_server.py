@@ -101,3 +101,18 @@ def test_security_events_reach_the_developer_only(client):
     kinds = [e["kind"] for e in admin(client, "get", "/api/v3/admin/security-events").json()["events"]]
     assert {"licence_other_device", "admin_token_rejected", "debugger_detected"} <= set(kinds)
     assert all("DEVICE-" not in e["device"] for e in admin(client, "get", "/api/v3/admin/security-events").json()["events"])
+
+
+def test_overview_shows_installations(client):
+    key = admin(client, "post", "/api/v3/admin/licenses", json={"days": 30}).json()["license_key"]
+    admin(client, "post", "/api/v3/admin/licenses", json={"days": 30})
+    s = client.post("/api/v3/activate", json={"license_key": key, "device_id": "DEVICE-AAAA-1111"},
+                    headers={"User-Agent": "Diviora/0.3.62 (android)"}).json()["session"]
+    client.get("/api/v3/config?since=0", headers={"Authorization": f"Bearer {s}", "User-Agent": "Diviora/0.3.62 (android)"})
+    o = admin(client, "get", "/api/v3/admin/overview").json()
+    assert o["totals"]["licences"] == 2 and o["totals"]["active"] == 1 and o["totals"]["online_24h"] == 1
+    assert o["totals"]["not_activated"] == 1
+    row = [r for r in o["licences"] if r["license_key"] == key][0]
+    assert row["app_version"] == "0.3.62" and row["platform"] == "android" and row["status"] == "active"
+    assert o["versions"] == {"0.3.62": 1}
+    assert client.get("/api/v3/admin/overview").status_code == 401

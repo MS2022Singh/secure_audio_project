@@ -92,3 +92,27 @@ Every push builds and publishes two pre-releases on GitHub:
 3. Resumes automatic updates with the next newer build.
 
 Android does not allow installing an older version over a newer one. To roll back on a phone, uninstall Diviora, then install the APK from `previous-build`.
+
+### Phone processing, diagnosis, installations, media exports
+
+- **Phone player.** The phone has no Windows device name, so on first play of a configuration it measures test noise and picks:
+  - the `Device:` section that changes the sound most;
+  - the layout: stereo, or 7.1 as on a PC with surround speakers, folded down to stereo (centre and surrounds at −3 dB, LFE at −6 dB).
+
+  The watermark is added after the fold-down, so its level is as set. The choice is cached per configuration.
+- **Verify and Audio Diagnosis on phones.** They report, without values:
+  - where the configuration comes from;
+  - which section and layout the phone uses;
+  - an end-to-end test: test sound through the real player, with level and tone change per channel, plus watermark detection.
+
+  Repair is Windows-only, since phones have no system engine.
+- **Explain Configuration** runs entirely on the device. Nothing is sent anywhere.
+- **Active Installations (04 Users).**
+  - Every installation's licence, status, app version and platform, last contact and configuration version, refreshed automatically.
+  - Totals: active, online in the last 24 h, seen in the last 7 days, not activated, expiring within 14 days, expired, revoked, old configuration, unused invites, alerts in the last 7 days.
+  - Apps identify themselves to the licence server only as `Diviora/<version> (<os>)`.
+- **Security Alerts** are graded high, medium and low, with a 30-day summary.
+- **Developer exports in the Video & URL player.**
+  - **Download processed audio:** WAV, for a file you open or a direct https media link. MP4, M4A and MOV with AAC sound are supported.
+  - **Download processed video:** WebM, recorded in real time with the processed sound.
+  - YouTube links cannot be exported: YouTube does not allow downloading, and its player gives no access to the sound.
