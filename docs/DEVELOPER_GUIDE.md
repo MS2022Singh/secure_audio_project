@@ -83,7 +83,7 @@ Open it with **Ctrl + Shift + D** (on a phone: tap the **DIVIORA** logo 7 times 
   first time, Android asks to allow updates from Diviora.
 - **No reboots:** installing, updating and uninstalling restart Windows audio instead (sound stops
   for a few seconds). Locking a configuration applies in about one second. If the status line says
-  the engine is not loaded, press **Restart Windows Audio**.
+  the engine is not loaded, press **Repair Engine**.
 - **Check that it works:** play music, press **Verify System Audio**. Diviora records what the
   speakers play and reports whether the engine processed it with the locked configuration and
   whether the watermark is present.

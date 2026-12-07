@@ -177,6 +177,7 @@ pub fn run() {
             commands::is_app_elevated,
             commands::explain_apo_profile,
             commands::audio_diagnosis,
+            commands::media_processing_status,
             commands::save_window_screenshot,
             commands::create_eqapo_compare_kit,
             commands::compare_with_eqapo,

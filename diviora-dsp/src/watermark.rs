@@ -218,48 +218,90 @@ pub struct Detection {
 
 /// Look for the tone-mode watermark of `id` at `freq` in mono `samples`.
 pub fn detect(samples: &[f32], sample_rate: u32, freq: f64, id: &str) -> Detection {
+    detect_with_period(samples, sample_rate, freq, id, 0.0)
+}
+
+/// Coherent detection. The carrier keeps one continuous phase, so the per-bit complex
+/// amplitudes of all "on" bits point the same way while music at the same frequency points
+/// in random directions; adding them up (and adding repeated bursts, `period_s` apart, or
+/// back-to-back bursts when 0) lifts the watermark well above busy music.
+pub fn detect_with_period(samples: &[f32], sample_rate: u32, freq: f64, id: &str, period_s: f64) -> Detection {
     let sr = sample_rate as f64;
     let spb = (BIT_SECONDS * sr).round() as usize;
     let pat = pattern(id);
     let none = Detection { score: 0.0, found: false, at_seconds: 0.0 };
-    if spb == 0 || samples.len() < spb * pat.len() {
+    if spb == 0 || samples.len() < spb * pat.len() || freq <= 0.0 || freq >= sr / 2.0 {
         return none;
     }
-    // Carrier energy in quarter-bit hops (Goertzel over one bit length).
-    let hop = (spb / 4).max(1);
-    let coeff = 2.0 * (2.0 * PI * freq / sr).cos();
-    let mut energy = Vec::new();
-    let mut start = 0;
-    while start + spb <= samples.len() {
-        let (mut s1, mut s2) = (0.0f64, 0.0f64);
-        for &x in &samples[start..start + spb] {
-            let s0 = x as f64 + coeff * s1 - s2;
-            s2 = s1;
-            s1 = s0;
-        }
-        energy.push((s1 * s1 + s2 * s2 - coeff * s1 * s2).max(0.0).sqrt());
-        start += hop;
+    // Running sum of x[n]·e^(-jωn) with the absolute sample index as phase reference.
+    let w = 2.0 * PI * freq / sr;
+    let mut pre = Vec::with_capacity(samples.len() + 1);
+    pre.push((0.0f64, 0.0f64));
+    let (mut re, mut im) = (0.0f64, 0.0f64);
+    for (n, &x) in samples.iter().enumerate() {
+        let ph = w * n as f64;
+        re += x as f64 * ph.cos();
+        im -= x as f64 * ph.sin();
+        pre.push((re, im));
     }
-    let expected: Vec<f64> = pat.iter().map(|b| if *b { 1.0 } else { -1.0 }).collect();
-    let mean_e: f64 = expected.iter().sum::<f64>() / expected.len() as f64;
+    let hop = (spb / 4).max(1);
+    let bits_in_hops = spb / hop;
+    let hops = (samples.len() - spb) / hop + 1;
+    let z: Vec<(f64, f64)> = (0..hops).map(|h| {
+        let (a, b) = (pre[h * hop], pre[h * hop + spb]);
+        (b.0 - a.0, b.1 - a.1)
+    }).collect();
+
+    let burst_hops = pat.len() * bits_in_hops;
+    let period_hops = if period_s > 0.0 { ((period_s * sr) as usize / hop).max(burst_hops) } else { burst_hops };
+    let expected: Vec<f64> = pat.iter().map(|b| if *b { 1.0 } else { 0.0 }).collect();
+    let mean_e = expected.iter().sum::<f64>() / expected.len() as f64;
+    let wts: Vec<f64> = expected.iter().map(|e| e - mean_e).collect();
+    let den_e: f64 = wts.iter().map(|x| x * x).sum();
+
     let mut best = none;
-    let bits_in_hops = 4;
-    for off in 0..energy.len().saturating_sub(pat.len() * bits_in_hops - 1) {
-        let obs: Vec<f64> = (0..pat.len()).map(|b| energy[off + b * bits_in_hops]).collect();
-        let mean_o = obs.iter().sum::<f64>() / obs.len() as f64;
-        let (mut num, mut den_o, mut den_e) = (0.0, 0.0, 0.0);
-        for (o, e) in obs.iter().zip(&expected) {
-            num += (o - mean_o) * (e - mean_e);
-            den_o += (o - mean_o).powi(2);
-            den_e += (e - mean_e).powi(2);
+    let last_start = hops.saturating_sub((pat.len() - 1) * bits_in_hops + 1);
+    for off in 0..=last_start.min(period_hops.saturating_sub(1)).min(hops.saturating_sub(1)) {
+        // Sum the bursts at off, off+P, off+2P, ... coherently, bit by bit.
+        let mut zb = vec![(0.0f64, 0.0f64); pat.len()];
+        let mut k = off;
+        let mut bursts = 0;
+        while k + (pat.len() - 1) * bits_in_hops < hops {
+            for (b, acc) in zb.iter_mut().enumerate() {
+                let v = z[k + b * bits_in_hops];
+                acc.0 += v.0;
+                acc.1 += v.1;
+            }
+            bursts += 1;
+            k += period_hops;
         }
-        let score = if den_o > 0.0 { num / (den_o * den_e).sqrt() } else { 0.0 };
+        if bursts == 0 {
+            continue;
+        }
+        // Carrier phase that best matches the keying, then project every bit onto it.
+        let (sr_, si_) = zb.iter().zip(&wts).fold((0.0, 0.0), |(a, b), (v, w)| (a + w * v.0, b + w * v.1));
+        let mag = (sr_ * sr_ + si_ * si_).sqrt();
+        if mag <= 0.0 {
+            continue;
+        }
+        let (cr, ci) = (sr_ / mag, si_ / mag);
+        let y: Vec<f64> = zb.iter().map(|v| v.0 * cr + v.1 * ci).collect();
+        let mean_y = y.iter().sum::<f64>() / y.len() as f64;
+        let (mut num, mut den_y) = (0.0, 0.0);
+        for (yv, wv) in y.iter().zip(&wts) {
+            num += (yv - mean_y) * wv;
+            den_y += (yv - mean_y).powi(2);
+        }
+        let score = if den_y > 0.0 { num / (den_y * den_e).sqrt() } else { 0.0 };
         if score > best.score {
-            best = Detection { score, found: score > 0.8, at_seconds: (off * hop) as f64 / sr };
+            best = Detection { score, found: score > DETECT_THRESHOLD, at_seconds: (off * hop) as f64 / sr };
         }
     }
     best
 }
+
+/// Correlation needed to report a match. Unmarked music stays well below (see tests).
+pub const DETECT_THRESHOLD: f64 = 0.7;
 
 #[cfg(test)]
 mod tests {
@@ -319,6 +361,35 @@ mod tests {
         assert!(d(0, 96000));               // first burst (1.92 s)
         assert!(!d(96000, 5 * 48000));      // gap until 5 s
         assert!(d(5 * 48000, 6 * 48000));   // next burst
+    }
+
+    /// Music with real high-frequency content: broadband noise whose loudness jumps every
+    /// 30 ms (drums, cymbals), about -40 dBFS across the whole band, plus the tonal programme.
+    fn busy_programme(n: usize, sr: f64, seed: u64) -> Vec<f32> {
+        let mut x = seed;
+        let mut rnd = move || { x ^= x << 13; x ^= x >> 7; x ^= x << 17; (x >> 11) as f64 / (1u64 << 53) as f64 };
+        let tonal = programme(n, sr);
+        let mut env = 1.0;
+        (0..n).map(|i| {
+            if i % 1440 == 0 { env = 0.2 + 1.6 * rnd(); }
+            tonal[i] + (0.01 * env * (rnd() * 2.0 - 1.0)) as f32
+        }).collect()
+    }
+
+    #[test]
+    fn detected_in_busy_music() {
+        let sr = 48000;
+        for seed in 1..6u64 {
+            let input = busy_programme(sr as usize * 6, sr as f64, seed);
+            let spec = WatermarkSpec { id: "dev-key-v1".into(), ..Default::default() };
+            let out = run(&spec, &input, sr);
+            let d = detect(&out, sr, 16000.0, "dev-key-v1");
+            assert!(d.found, "seed {}: {:?}", seed, d);
+            let other = detect(&out, sr, 16000.0, "someone-else");
+            assert!(!other.found, "seed {}: false match {:?}", seed, other);
+            let none = detect(&input, sr, 16000.0, "dev-key-v1");
+            assert!(!none.found, "seed {}: found in unmarked audio {:?}", seed, none);
+        }
     }
 
     #[test]
@@ -449,5 +520,40 @@ mod config_tests {
         assert!((clip[0] - 0.5).abs() < 1e-3 && (clip[1] + 0.5).abs() < 1e-3);
         assert!(parse_watermark_line("Id bad id! Freq 16000").is_err());
         assert!(parse_watermark_line("Freq 50").is_err());
+    }
+}
+#[cfg(test)]
+mod calib {
+    use super::*;
+    #[test]
+    #[ignore]
+    fn calibrate() {
+        let sr = 48000u32;
+        for &noise in &[0.035f64, 0.02, 0.01, 0.005] {
+            for &(interval, secs) in &[(30.0, 33usize), (0.0, 8usize)] {
+                let (mut hit, mut nul, mut oth) = (vec![], vec![], vec![]);
+                for seed in 1..9u64 {
+                    let mut x = seed;
+                    let mut rnd = move || { x ^= x << 13; x ^= x >> 7; x ^= x << 17; (x >> 11) as f64 / (1u64 << 53) as f64 };
+                    let n = sr as usize * secs;
+                    let mut env = 1.0;
+                    let input: Vec<f32> = (0..n).map(|i| { if i % 1440 == 0 { env = 0.2 + 1.6 * rnd(); }
+                        let t = i as f64 / sr as f64;
+                        (0.25 * (2.0 * PI * 220.0 * t).sin() + noise * env * (rnd() * 2.0 - 1.0)) as f32 }).collect();
+                    let spec = WatermarkSpec { id: "dev-key-v1".into(), interval_s: interval, ..Default::default() };
+                    let mut wm = Watermarker::new(&spec, sr);
+                    // recording starts 5 s into the stream
+                    let mut out = input.clone();
+                    for _ in 0..(5 * sr) { let mut f = [0.25f32]; wm.process_frame(&mut f); }
+                    for s in out.iter_mut() { let mut f = [*s]; wm.process_frame(&mut f); *s = f[0]; }
+                    hit.push(detect_with_period(&out, sr, 16000.0, "dev-key-v1", interval).score);
+                    oth.push(detect_with_period(&out, sr, 16000.0, "someone-else", interval).score);
+                    nul.push(detect_with_period(&input, sr, 16000.0, "dev-key-v1", interval).score);
+                }
+                let mn = |v: &Vec<f64>| v.iter().cloned().fold(9.0, f64::min);
+                let mx = |v: &Vec<f64>| v.iter().cloned().fold(-9.0, f64::max);
+                println!("noise {:.3} interval {:>2} secs {:>2}: marked min {:.2}  unmarked max {:.2}  other-id max {:.2}", noise, interval, secs, mn(&hit), mx(&nul), mx(&oth));
+            }
+        }
     }
 }

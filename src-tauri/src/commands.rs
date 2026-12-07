@@ -55,7 +55,7 @@ fn watermark_state() -> &'static Mutex<WatermarkState> {
     static S: std::sync::OnceLock<Mutex<WatermarkState>> = std::sync::OnceLock::new();
     S.get_or_init(|| Mutex::new(WatermarkState {
         active: false,
-        spec: diviora_dsp::watermark::WatermarkSpec { id: "dev-key-v1".into(), interval_s: 30.0, end_s: 3600.0, ..Default::default() },
+        spec: diviora_dsp::watermark::WatermarkSpec { id: "dev-key-v1".into(), interval_s: 30.0, ..Default::default() },
     }))
 }
 
@@ -209,7 +209,7 @@ pub fn compare_with_eqapo() -> Result<serde_json::Value, String> {
     require_developer()?;
     let text = STAGED_PROFILE.lock().unwrap().clone().ok_or("Upload the same configuration to Diviora first.")?;
     let dir = desktop_file(COMPARE_DIR);
-    let in_bytes = fs::read(dir.join("test_input.wav")).map_err(|_| "Press \"Create test files\" first.".to_string())?;
+    let in_bytes = fs::read(dir.join("test_input.wav")).map_err(|_| "NO_KIT".to_string())?;
     let out_bytes = fs::read(dir.join("eqapo_output.wav")).map_err(|_| format!(
         "{} not found yet. Run run_with_equalizer_apo.bat in that folder on the PC with Equalizer APO 1.4.2.",
         dir.join("eqapo_output.wav").display()))?;
@@ -522,6 +522,22 @@ fn system_apo_active() -> bool {
     fresh && crate::apo_config::read_status()
         .and_then(|v| v.get("process").and_then(|p| p.as_str()).map(|p| p.eq_ignore_ascii_case("audiodg.exe")))
         .unwrap_or(false)
+}
+
+/// Will the Diviora engine in Windows audio process what this app plays right now? True when
+/// it is attached to the speakers that are the default output and it last ran with a locked
+/// configuration. Not only while a stream is open: between tracks Windows closes the engine,
+/// and the player must not then apply the configuration a second time on top of it.
+fn system_engine_handles_output() -> bool {
+    if !cfg!(windows) { return false; }
+    if system_apo_active() { return true; }
+    if !apo_bound_to_speakers("{D1B100A1-8888-4444-9999-000000000001}") { return false; }
+    let Some(st) = crate::apo_config::read_status() else { return false };
+    let by_engine = st.get("process").and_then(|p| p.as_str()).map(|p| p.eq_ignore_ascii_case("audiodg.exe")).unwrap_or(false);
+    let loaded = st.get("config_loaded").and_then(|v| v.as_bool()).unwrap_or(false);
+    let device = st.get("device").and_then(|d| d.as_str()).unwrap_or("");
+    let device_name = device.rsplit_once(" {").map(|(n, _)| n).unwrap_or(device);
+    by_engine && loaded && !device_name.is_empty() && device_name == crate::playback::manager::default_output_name()
 }
 
 /// Configuration for processing inside the app: the developer's own (developer PC), else
@@ -877,8 +893,9 @@ pub fn trigger_hardware_audio_playback(start: bool, _handle: AppHandle, manager:
         if path_str.is_empty() {
             return Err("No audio file selected.".to_string());
         }
-        let process = if system_apo_active() { None } else { effective_config() };
-        let how = match (&process, system_apo_active()) {
+        let engine = system_engine_handles_output();
+        let process = if engine { None } else { effective_config() };
+        let how = match (&process, engine) {
             (_, true) => "system-wide engine",
             (Some(_), false) => "in-app processing",
             (None, false) => "unprocessed: no configuration yet",
@@ -1053,7 +1070,8 @@ pub async fn verify_system_audio() -> Result<serde_json::Value, String> {
             _ => None,
         });
         let seconds = match &wm {
-            Some(w) if w.interval_s > 0.0 => (w.interval_s + 3.0).clamp(6.0, 45.0),
+            // Enough for two bursts when they are close together (they are added up), else one.
+            Some(w) if w.interval_s > 0.0 => (if w.interval_s <= 20.0 { 2.0 * w.interval_s + 3.0 } else { w.interval_s + 3.0 }).clamp(8.0, 45.0),
             _ => 8.0,
         };
         let status_num = |v: &Option<serde_json::Value>, k: &str| v.as_ref().and_then(|s| s.get(k)).and_then(|x| x.as_i64()).unwrap_or(0);
@@ -1070,7 +1088,7 @@ pub async fn verify_system_audio() -> Result<serde_json::Value, String> {
         let rms = (mono.iter().map(|v| (*v as f64).powi(2)).sum::<f64>() / mono.len().max(1) as f64).sqrt();
         let level_db = if rms > 1e-9 { 20.0 * rms.log10() } else { -120.0 };
         let watermark = wm.as_ref().map(|w| {
-            let d = diviora_dsp::watermark::detect(&mono, sr, w.freq, &w.id);
+            let d = diviora_dsp::watermark::detect_with_period(&mono, sr, w.freq, &w.id, w.interval_s);
             serde_json::json!({ "expected_id": w.id, "carrier_hz": w.freq, "detected": d.found, "score": d.score, "at_seconds": d.at_seconds })
         });
 
@@ -1088,15 +1106,16 @@ pub async fn verify_system_audio() -> Result<serde_json::Value, String> {
         } else if active {
             "✖ Configuration: the engine is running in pass-through (no locked configuration loaded). Lock a configuration first.".into()
         } else {
-            "✖ Configuration: the system-wide engine is not running in Windows audio (see the status line; try Restart Windows Audio).".into()
+            "✖ Configuration: the system-wide engine is not running in Windows audio (press Repair Engine, then play audio).".into()
         });
         let engine_dev = after.as_ref().and_then(|s| s.get("device")).and_then(|d| d.as_str()).unwrap_or("").to_string();
         lines.push(format!("ℹ {}", effect_line(&payload, if engine_dev.is_empty() { &device } else { &engine_dev }, ch)));
         lines.push(match &watermark {
             Some(w) if w["detected"].as_bool() == Some(true) =>
                 format!("✔ Watermark \"{}\" at {} Hz found in the speakers' output (score {:.2}).", w["expected_id"].as_str().unwrap_or(""), w["carrier_hz"], w["score"].as_f64().unwrap_or(0.0)),
-            Some(w) => format!("✖ Watermark \"{}\" not found (score {:.2}). It is added only while music plays, inside its time window, in bursts every {:.0} s.",
-                w["expected_id"].as_str().unwrap_or(""), w["score"].as_f64().unwrap_or(0.0), wm.as_ref().map(|x| x.interval_s).unwrap_or(0.0)),
+            Some(w) => format!("✖ Watermark \"{}\" not found (score {:.2}, needs {:.2}). It is added only while music plays and inside its time window (seconds from when Windows opened the stream). \
+                With one burst every {:.0} s a recording holds few bursts: for a reliable check use Interval 0 (continuous) or 5–10 s, or a higher Amplitude (e.g. 0.002).",
+                w["expected_id"].as_str().unwrap_or(""), w["score"].as_f64().unwrap_or(0.0), diviora_dsp::watermark::DETECT_THRESHOLD, wm.as_ref().map(|x| x.interval_s).unwrap_or(0.0)),
             None => "– Watermark: none is configured in the locked configuration.".into(),
         });
         Ok(serde_json::json!({
@@ -1240,6 +1259,20 @@ pub fn generate_watermark_audit_report(manager: State<'_, Arc<Mutex<PlaybackMana
     Ok(desktop_path.to_string_lossy().to_string())
 }
 
+/// For the video / URL player: is its sound processed (configuration + watermark)?
+#[tauri::command]
+pub fn media_processing_status() -> serde_json::Value {
+    let engine = system_engine_handles_output();
+    let text = if engine {
+        "🔊 Sound goes through the Diviora engine in Windows audio: your configuration and watermark are applied."
+    } else if cfg!(windows) {
+        "⚠ The Diviora engine is not running on the current speakers, so video sound is played unprocessed. Install / repair the engine (developer panel) or switch to the speakers it is attached to."
+    } else {
+        "ℹ On phones only the audio player above applies the configuration and watermark; video and web sound is played unprocessed."
+    };
+    serde_json::json!({ "processed": engine, "text": text })
+}
+
 /// Is the Diviora CLSID in the effect list of the speakers the installer attached it to?
 fn apo_bound_to_speakers(clsid: &str) -> bool {
     #[cfg(windows)]
@@ -1329,7 +1362,7 @@ pub fn perform_real_dll_apo_audit() -> Result<serde_json::Value, String> {
         "PASSTHROUGH_ACTIVE" => format!("DivioraAPO in audiodg.exe | Pass-through ({}) | Frames: {}",
             if last_error.is_empty() && !config_loaded { "no locked configuration".to_string() } else { last_error.clone() }, processed_frames),
         "LOADED_IDLE" => "DivioraAPO loaded in audiodg.exe | Waiting for audio".to_string(),
-        "BOUND_READY" => "Attached to the speakers, but Windows audio has not loaded it yet: click 'Restart Windows Audio', then play audio".to_string(),
+        "BOUND_READY" => "Attached to the speakers, but Windows audio has not loaded it yet: press 'Repair Engine', then play audio".to_string(),
         "REGISTERED_NOT_BOUND" => "Engine registered but NOT attached to the speakers (installation did not finish): click 'Install / Repair System-Wide APO'; details in C:\\ProgramData\\Diviora\\install.log".to_string(),
         _ => "System-wide engine not installed: click 'Install / Repair System-Wide APO'".to_string(),
     };

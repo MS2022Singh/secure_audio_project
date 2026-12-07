@@ -147,8 +147,26 @@
                         <button class="btn-green" id="btnTogglePlayPause">▶ Play</button>
                         <button class="btn-dark" id="btnStopPlayback">⏹ Stop</button>
                         <button class="btn-dark" id="btnNextTrack">Next ⏭</button>
-                        <label class="volume-box" title="Volume">🔊 <input type="range" id="rngVolume" min="0" max="100" value="100" aria-label="Volume" /> <span id="lblVolume">100%</span></label>
+                        <span class="volume-box" title="Volume">🔊 <input type="range" id="rngVolume" min="0" max="100" value="100" aria-label="Volume" /> <span id="lblVolume">100%</span></span>
                         <button class="btn-outline-green" id="btnExportProcessedTrack" style="margin-left: auto;">📥 Download Processed Audio</button>
+                    </div>
+                </div>
+
+                <div class="card">
+                    <h3 style="margin: 0 0 12px 0;">🎬 Video &amp; URL Player</h3>
+                    <div style="display: flex; gap: 10px; flex-wrap: wrap; align-items: center;">
+                        <button class="btn-dark" id="btnOpenMedia">📁 Open video / audio file</button>
+                        <input type="text" id="txtMediaUrl" placeholder="Paste a YouTube or media link (https://…)" style="flex: 1; min-width: 220px;" />
+                        <button class="btn-green" id="btnPlayUrl">▶ Play link</button>
+                        <button class="btn-dark" id="btnCloseMedia">⏹ Close</button>
+                    </div>
+                    <input type="file" id="mediaVideoInput" style="display:none;" accept="video/*,audio/*,.mkv,.mp4,.webm,.mov,.mp3,.m4a,.wav,.flac,.ogg" />
+                    <div id="lblMediaProcessing" style="font-size: 12.5px; color: var(--text-muted); margin-top: 10px;"></div>
+                    <video id="vidPlayer" controls playsinline style="display: none; width: 100%; max-height: 460px; margin-top: 12px; background: #000; border-radius: 8px;"></video>
+                    <div id="boxYouTube" style="display: none; position: relative; width: 100%; padding-top: 56.25%; margin-top: 12px;">
+                        <iframe id="ytFrame" title="YouTube player" style="position: absolute; inset: 0; width: 100%; height: 100%; border: 0; border-radius: 8px;"
+                            allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"
+                            sandbox="allow-scripts allow-same-origin allow-presentation allow-popups"></iframe>
                     </div>
                 </div>
 
@@ -326,11 +344,8 @@
                     <details style="margin-top: 14px;">
                         <summary style="cursor: pointer; font-size: 13px; color: var(--text-muted);">More tools</summary>
                         <div style="display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px;">
-                            <button class="btn-outline-green" id="btnRestartAudio">🔄 Restart Windows Audio</button>
                             <button class="btn-outline-green" id="btnExplainConfig">🧭 Explain Configuration (no values)</button>
-                            <button class="btn-outline-green" id="btnCompareKit">🧪 Compare with Eq. APO: 1. Test files</button>
-                            <button class="btn-outline-green" id="btnCompareRun">🧪 2. Compare</button>
-                            <button class="btn-outline-green" id="btnDownloadApoReport">📄 Hardware Report</button>
+                            <button class="btn-outline-green" id="btnCompareKit" title="First press: creates the test files. After running them with Equalizer APO: compares.">🧪 Compare with Eq. APO</button>
                         </div>
                     </details>
                 </div>
@@ -388,8 +403,8 @@
                             <input type="number" id="numWmStart" value="0" />
                         </div>
                         <div>
-                            <label style="font-size: 12px; color: var(--text-muted); display: block; margin-bottom: 6px;">End Frame (sec):</label>
-                            <input type="number" id="numWmEnd" value="3600" />
+                            <label style="font-size: 12px; color: var(--text-muted); display: block; margin-bottom: 6px;">End Frame (sec, 0 = no end):</label>
+                            <input type="number" id="numWmEnd" value="0" title="0 = no end (watermark the whole stream)" />
                         </div>
                         <div>
                             <label style="font-size: 12px; color: var(--text-muted); display: block; margin-bottom: 6px;">Injection Interval (sec):</label>
@@ -1015,6 +1030,85 @@
             setPlayerLabel("Playback Stopped", 'var(--text-muted)');
         });
 
+        // VIDEO & URL PLAYER. Windows: the system-wide Diviora engine processes all sound, so the
+        // video's audio gets the configuration and watermark. Nothing is sent anywhere except
+        // the request for the link the user pasted.
+        (function () {
+            const vid = document.getElementById('vidPlayer');
+            const ytBox = document.getElementById('boxYouTube');
+            const yt = document.getElementById('ytFrame');
+            let blobUrl = null;
+            async function showProcessing() {
+                try { const st = await invokeCmd('media_processing_status'); document.getElementById('lblMediaProcessing').innerText = st.text;
+                      document.getElementById('lblMediaProcessing').style.color = st.processed ? 'var(--primary-green)' : 'var(--text-muted)'; } catch (e) {}
+            }
+            async function stopAudioPlayer() {
+                if (!isPlayingState) return;
+                try { await invokeCmd('trigger_hardware_audio_playback', { start: false }); } catch (e) {}
+                isPlayingState = false; isPausedState = false; setPlayButton();
+                setPlayerLabel("Playback Stopped", 'var(--text-muted)');
+            }
+            function closeMedia() {
+                vid.pause(); vid.removeAttribute('src'); vid.load(); vid.style.display = 'none';
+                yt.src = 'about:blank'; ytBox.style.display = 'none';
+                if (blobUrl) { URL.revokeObjectURL(blobUrl); blobUrl = null; }
+            }
+            function youTubeId(u) {
+                try {
+                    const url = new URL(u);
+                    const host = url.hostname.replace(/^www\.|^m\.|^music\./, '');
+                    if (host === 'youtu.be') return url.pathname.slice(1).split('/')[0];
+                    if (host === 'youtube.com' || host === 'youtube-nocookie.com') {
+                        if (url.searchParams.get('v')) return url.searchParams.get('v');
+                        const m = url.pathname.match(/^\/(embed|shorts|live|v)\/([^/?#]+)/);
+                        if (m) return m[2];
+                    }
+                } catch (e) {}
+                return null;
+            }
+            async function playVideoSrc(src) {
+                await stopAudioPlayer();
+                ytBox.style.display = 'none'; yt.src = 'about:blank';
+                vid.src = src; vid.style.display = 'block';
+                vid.volume = (parseInt(document.getElementById('rngVolume').value) || 100) / 100;
+                try { await vid.play(); } catch (e) {}
+                showProcessing();
+            }
+            document.getElementById('btnOpenMedia').addEventListener('click', () => document.getElementById('mediaVideoInput').click());
+            document.getElementById('mediaVideoInput').addEventListener('change', async (e) => {
+                const f = e.target.files && e.target.files[0];
+                if (!f) return;
+                closeMedia();
+                blobUrl = URL.createObjectURL(f);
+                await playVideoSrc(blobUrl);
+                e.target.value = '';
+            });
+            vid.addEventListener('error', () => {
+                if (vid.getAttribute('src')) document.getElementById('lblMediaProcessing').innerText = "✖ This file or link cannot be played here (format not supported, or the link is not a direct media file).";
+            });
+            document.getElementById('btnPlayUrl').addEventListener('click', async () => {
+                const u = document.getElementById('txtMediaUrl').value.trim();
+                if (!/^https:\/\//i.test(u)) { alert("Paste a link that starts with https://"); return; }
+                closeMedia();
+                const id = youTubeId(u);
+                if (id && /^[A-Za-z0-9_-]{6,20}$/.test(id)) {
+                    await stopAudioPlayer();
+                    yt.src = 'https://www.youtube-nocookie.com/embed/' + encodeURIComponent(id) + '?autoplay=1&rel=0';
+                    ytBox.style.display = 'block';
+                    showProcessing();
+                } else {
+                    await playVideoSrc(u);
+                }
+            });
+            document.getElementById('txtMediaUrl').addEventListener('keydown', (e) => { if (e.key === 'Enter') document.getElementById('btnPlayUrl').click(); });
+            document.getElementById('btnCloseMedia').addEventListener('click', () => { closeMedia(); document.getElementById('lblMediaProcessing').innerText = ''; });
+            // The volume slider also sets the video's volume.
+            document.getElementById('rngVolume').addEventListener('input', (e) => { vid.volume = e.target.value / 100; });
+            // Starting the audio player stops the video, so the two never play over each other.
+            document.getElementById('btnTogglePlayPause').addEventListener('click', () => { if (!vid.paused) vid.pause(); }, true);
+            window.addEventListener('DOMContentLoaded', showProcessing);
+        })();
+
         // Live player status: position, how the audio is processed, output device, level,
         // errors from the audio thread, and moving on to the next track at the end.
         function fmtTime(s) { s = Math.floor(s); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, '0'); }
@@ -1378,20 +1472,22 @@
             h += `<details style="margin-top:10px;"><summary style="cursor:pointer;font-size:12.5px;">Full Equalizer APO log (numbers hidden)</summary>${list(x.log)}</details>`;
             return h;
         }
+        // One button: compares when Equalizer APO's output is there, otherwise creates the test files.
         document.getElementById('btnCompareKit').addEventListener('click', async () => {
-            try {
-                const dir = await invokeCmd('create_eqapo_compare_kit');
-                alert("Test files created in:\n" + dir + "\n\n1. On a PC with Equalizer APO 1.4.2, load and save the same configuration in its Configuration Editor.\n2. Double-click run_with_equalizer_apo.bat in that folder (copy the folder there and back if it is another PC).\n3. Press \"2. Compare\".\n\nNothing is sent over the internet.");
-            } catch (err) { alert("Could not create test files: " + err); }
-        });
-        document.getElementById('btnCompareRun').addEventListener('click', async () => {
             try {
                 const x = await invokeCmd('compare_with_eqapo');
                 lastExplainHtml = compareHtml(x);
                 lastReportTitle = "Diviora compared with Equalizer APO 1.4.2";
                 document.getElementById('boxExplain').innerHTML = lastExplainHtml;
                 document.getElementById('modalExplainOverlay').style.display = 'flex';
-            } catch (err) { alert("Cannot compare yet: " + err); }
+                return;
+            } catch (err) {
+                if (!String(err).includes('NO_KIT')) { alert("Cannot compare yet: " + err); return; }
+            }
+            try {
+                const dir = await invokeCmd('create_eqapo_compare_kit');
+                alert("Test files created in:\n" + dir + "\n\n1. On a PC with Equalizer APO 1.4.2, load and save the same configuration in its Configuration Editor.\n2. Double-click run_with_equalizer_apo.bat in that folder (copy the folder there and back if it is another PC).\n3. Press \"Compare with Eq. APO\" again.\n\nNothing is sent over the internet.");
+            } catch (err) { alert("Could not create test files: " + err); }
         });
         document.getElementById('btnExplainConfig').addEventListener('click', async () => {
             try {
@@ -1528,14 +1624,6 @@
             }
         });
 
-        // Report Handlers
-        document.getElementById('btnDownloadApoReport').addEventListener('click', async () => {
-            try {
-                const path = await invokeCmd('generate_apo_verification_report', { configData: "" });
-                alert("Report saved:\n" + path);
-            } catch (err) { alert("Report failed: " + err); }
-        });
-
         document.getElementById('btnVerifySystemAudio').addEventListener('click', async (e) => {
             if (!confirm("Start playing music (e.g. YouTube) on the default speakers, then press OK.\nDiviora records what the speakers play for 8–45 seconds (depending on the watermark interval) and checks the configuration and the watermark.")) return;
             const btn = e.currentTarget;
@@ -1551,11 +1639,6 @@
                 btn.disabled = false;
                 btn.innerText = label;
             }
-        });
-
-        document.getElementById('btnRestartAudio').addEventListener('click', async () => {
-            try { alert(await invokeCmd('restart_windows_audio')); }
-            catch (err) { alert("Could not restart Windows audio: " + err); }
         });
 
         document.getElementById('btnExportPs1Script').addEventListener('click', async () => {
