@@ -36,6 +36,8 @@ pub struct PlaybackManager {
     pub active_amplitude: Arc<Mutex<f32>>,
     pub is_global_apo_locked: Arc<Mutex<bool>>,
     pub status: Arc<Mutex<PlaybackStatus>>,
+    /// Path of the track the duration belongs to.
+    current_playing: Arc<Mutex<String>>,
     /// Name of the speakers/headphones the app plays to, and how the audio is processed.
     pub output_device: Arc<Mutex<String>>,
     pub mode: Arc<Mutex<String>>,
@@ -44,6 +46,10 @@ pub struct PlaybackManager {
     paused: Arc<AtomicBool>,
     volume_bits: Arc<AtomicU32>,
     generation: Arc<AtomicU64>,
+    /// Where the current play started in the track (seconds; seeking restarts from here).
+    start_bits: Arc<AtomicU64>,
+    /// Track length in seconds (f64 bits; 0 = not known yet).
+    duration_bits: Arc<AtomicU64>,
 }
 
 /// Measures what actually goes to the speakers (peak level and position) and replaces
@@ -138,6 +144,7 @@ impl PlaybackManager {
             active_amplitude: Arc::new(Mutex::new(0.0)),
             is_global_apo_locked: Arc::new(Mutex::new(false)),
             status: Arc::new(Mutex::new(PlaybackStatus::Idle)),
+            current_playing: Arc::new(Mutex::new(String::new())),
             output_device: Arc::new(Mutex::new(String::new())),
             mode: Arc::new(Mutex::new(String::new())),
             meter: Arc::new(Meter::default()),
@@ -145,6 +152,8 @@ impl PlaybackManager {
             paused: Arc::new(AtomicBool::new(false)),
             volume_bits: Arc::new(AtomicU32::new(1f32.to_bits())),
             generation: Arc::new(AtomicU64::new(0)),
+            start_bits: Arc::new(AtomicU64::new(0f64.to_bits())),
+            duration_bits: Arc::new(AtomicU64::new(0f64.to_bits())),
         })
     }
 
@@ -154,7 +163,13 @@ impl PlaybackManager {
 
     pub fn position_secs(&self) -> f64 {
         let sr = self.sample_rate.load(Ordering::Relaxed);
-        if sr == 0 { 0.0 } else { self.meter.frames.load(Ordering::Relaxed) as f64 / sr as f64 }
+        let start = f64::from_bits(self.start_bits.load(Ordering::Relaxed));
+        if sr == 0 { start } else { start + self.meter.frames.load(Ordering::Relaxed) as f64 / sr as f64 }
+    }
+
+    /// Track length in seconds, 0 if not known (yet).
+    pub fn duration_secs(&self) -> f64 {
+        f64::from_bits(self.duration_bits.load(Ordering::Relaxed))
     }
 
     pub fn is_paused(&self) -> bool {
@@ -178,6 +193,12 @@ impl PlaybackManager {
     /// `process`: configuration text to apply in the app (None = play unmodified, e.g. when the
     /// system-wide APO already processes all audio).
     pub fn play_file(&self, path_str: String, process: Option<String>, mode: &str) -> Result<(), String> {
+        self.play_file_at(path_str, process, mode, 0.0)
+    }
+
+    /// Like `play_file`, starting `start_at` seconds into the track (seeking).
+    pub fn play_file_at(&self, path_str: String, process: Option<String>, mode: &str, start_at: f64) -> Result<(), String> {
+        let start_at = if start_at.is_finite() { start_at.max(0.0) } else { 0.0 };
         let tone = path_str == TEST_TONE;
         if path_str.starts_with("http://") || path_str.starts_with("https://") {
             return self.fail("Network stream playback is not supported. Add a downloaded audio file.".into());
@@ -203,6 +224,37 @@ impl PlaybackManager {
         let device_ref = Arc::clone(&self.output_device);
         let track_path = path_str.clone();
         paused.store(false, Ordering::Relaxed);
+        self.start_bits.store(start_at.to_bits(), Ordering::Relaxed);
+        // Track length: from the file header when it has one, else by counting the samples
+        // once in the background (MP3 has no length field). Only for a new track.
+        let same_track = *self.current_playing.lock().unwrap() == path_str;
+        if !same_track {
+            self.duration_bits.store(0f64.to_bits(), Ordering::Relaxed);
+            *self.current_playing.lock().unwrap() = path_str.clone();
+            if !tone {
+                let dur = Arc::clone(&self.duration_bits);
+                let p = path_str.clone();
+                let playing = Arc::clone(&self.current_playing);
+                thread::spawn(move || {
+                    let Ok(f) = File::open(&p) else { return };
+                    let Ok(d) = Decoder::new(BufReader::new(f)) else { return };
+                    let secs = match d.total_duration() {
+                        Some(t) => t.as_secs_f64(),
+                        None => {
+                            let (ch, sr) = (d.channels().max(1) as f64, d.sample_rate().max(1) as f64);
+                            let mut n: u64 = 0;
+                            for _ in d {
+                                n += 1;
+                                // Stop counting if another track was started meanwhile.
+                                if n % 4_800_000 == 0 && *playing.lock().unwrap() != p { return; }
+                            }
+                            n as f64 / ch / sr
+                        }
+                    };
+                    if *playing.lock().unwrap() == p { dur.store(secs.to_bits(), Ordering::Relaxed); }
+                });
+            }
+        }
         *self.mode.lock().unwrap() = mode.to_string();
         *self.status.lock().unwrap() = PlaybackStatus::Playing(path_str);
 
@@ -234,7 +286,7 @@ impl PlaybackManager {
                     Err(e) => return fail(format!("Failed to open file: {}", e)),
                 };
                 let decoded = match Decoder::new(BufReader::new(file)) {
-                    Ok(d) => d.convert_samples::<f32>(),
+                    Ok(d) => d.convert_samples::<f32>().skip_duration(Duration::from_secs_f64(start_at)),
                     Err(e) => return fail(format!("Could not decode the file: {}", e)),
                 };
                 match process {

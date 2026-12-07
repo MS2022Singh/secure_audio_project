@@ -6,103 +6,179 @@
     <title>DIVIORA PSYCHOACOUSTICS</title>
     <style>
         :root {
-            --bg-color: #090a0f;
-            --sidebar-color: #000000;
-            --card-bg: #12131d;
+            --bg-color: #07080d;
+            --sidebar-color: #05060a;
+            --card-bg: #0f111a;
+            --card-bg-2: #131624;
             --primary-green: #1db954;
-            --primary-hover: #1ed760;
-            --error-red: #e91429;
-            --border-color: #1e202e;
-            --text-muted: #a7a7a7;
-            --purple-badge-bg: #381347;
-            --purple-badge-text: #b871f3;
-            --purple-text: #bd73ff;
+            --primary-hover: #22d462;
+            --green-soft: rgba(29, 185, 84, 0.12);
+            --error-red: #f0384e;
+            --border-color: rgba(255, 255, 255, 0.07);
+            --border-strong: rgba(255, 255, 255, 0.12);
+            --text-muted: #9aa0b4;
+            --text-dim: #6d7388;
+            --purple-badge-bg: rgba(160, 90, 255, 0.14);
+            --purple-badge-text: #c08cff;
+            --purple-text: #c08cff;
+            --radius: 16px;
+            --shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+            --safe-top: env(safe-area-inset-top, 0px);
+            --safe-bottom: env(safe-area-inset-bottom, 0px);
         }
-        body { background: var(--bg-color); color: #fff; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; margin: 0; padding: 0; display: flex; height: 100vh; overflow: hidden; }
-        
-        .sidebar { width: 260px; background: var(--sidebar-color); padding: 20px; display: flex; flex-direction: column; border-right: 1px solid var(--border-color); flex-shrink: 0; box-sizing: border-box; }
-        .logo { font-size: 20px; font-weight: 800; margin-bottom: 20px; display: flex; align-items: center; gap: 8px; letter-spacing: 0.5px; }
-        .nav-item { color: var(--text-muted); font-weight: 700; font-size: 13.5px; padding: 10px 14px; border-radius: 6px; margin-bottom: 6px; cursor: pointer; display: flex; align-items: center; gap: 10px; }
-        .nav-item.active { color: #fff; background: #181926; }
-        
-        .sidebar-playlist { background: #0b0c14; border: 1px solid var(--border-color); border-radius: 8px; padding: 12px; margin-top: 16px; display: flex; flex-direction: column; transition: max-height 0.3s ease; }
-        .playlist-title { font-size: 11px; font-weight: 800; color: var(--text-muted); cursor: pointer; letter-spacing: 0.8px; display: flex; justify-content: space-between; text-transform: uppercase; user-select: none; }
+        * { -webkit-tap-highlight-color: transparent; }
+        body { background: radial-gradient(1200px 600px at 85% -10%, rgba(29,185,84,0.07), transparent 60%),
+                            radial-gradient(900px 500px at 10% 110%, rgba(160,90,255,0.06), transparent 60%), var(--bg-color);
+               color: #eef0f6; font-family: "Segoe UI Variable", "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif;
+               margin: 0; padding: 0; display: flex; height: 100vh; overflow: hidden; -webkit-font-smoothing: antialiased; }
+        h1, h2, h3, h4 { letter-spacing: -0.01em; }
+        ::selection { background: rgba(29, 185, 84, 0.35); }
+        ::-webkit-scrollbar { width: 10px; height: 10px; }
+        ::-webkit-scrollbar-thumb { background: #22263a; border-radius: 10px; border: 2px solid transparent; background-clip: padding-box; }
+        ::-webkit-scrollbar-track { background: transparent; }
+
+        /* ---------- sidebar ---------- */
+        .sidebar { width: 264px; background: linear-gradient(180deg, #0a0b12, var(--sidebar-color)); padding: 22px 18px; display: flex; flex-direction: column; border-right: 1px solid var(--border-color); flex-shrink: 0; box-sizing: border-box; }
+        .logo { font-size: 21px; font-weight: 900; margin: 0 6px 4px; display: flex; align-items: center; gap: 10px; letter-spacing: 1.5px;
+                background: linear-gradient(90deg, #ffffff, #b9f5cf); -webkit-background-clip: text; background-clip: text; color: transparent; }
+        .logo-sub { font-size: 10.5px; letter-spacing: 2.4px; text-transform: uppercase; color: var(--text-dim); margin: 0 6px 22px; font-weight: 700; }
+        .nav-item { color: var(--text-muted); font-weight: 700; font-size: 13.5px; padding: 11px 14px; border-radius: 10px; margin-bottom: 6px; cursor: pointer; display: flex; align-items: center; gap: 10px; position: relative; transition: background .15s, color .15s; }
+        .nav-item:hover { background: rgba(255,255,255,0.04); color: #fff; }
+        .nav-item.active { color: #fff; background: linear-gradient(90deg, rgba(29,185,84,0.16), rgba(29,185,84,0.03)); }
+        .nav-item.active::before { content: ""; position: absolute; left: -18px; top: 9px; bottom: 9px; width: 3px; border-radius: 3px; background: var(--primary-green); }
+
+        .sidebar-playlist { background: rgba(255,255,255,0.02); border: 1px solid var(--border-color); border-radius: 12px; padding: 12px; margin-top: 18px; display: flex; flex-direction: column; min-height: 0; }
+        .playlist-title { font-size: 10.5px; font-weight: 800; color: var(--text-muted); cursor: pointer; letter-spacing: 1.2px; display: flex; justify-content: space-between; text-transform: uppercase; user-select: none; }
         .playlist-title:hover { color: #fff; }
-        .playlist-content { margin-top: 10px; max-height: 320px; overflow-y: auto; }
+        .playlist-content { margin-top: 10px; max-height: 360px; overflow-y: auto; }
         .playlist-content.collapsed { display: none; }
-        .playlist-item { padding: 8px 10px; border-bottom: 1px solid #161726; font-size: 12px; cursor: pointer; border-radius: 4px; transition: 0.2s; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text-muted); display: flex; justify-content: space-between; align-items: center; }
-        .playlist-item:hover { background: #161726; color: #fff; }
-        .playlist-item.active { color: var(--primary-green); font-weight: bold; background: rgba(29, 185, 84, 0.08); }
+        .playlist-item { padding: 9px 10px; font-size: 12.5px; cursor: pointer; border-radius: 8px; transition: background .15s; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text-muted); display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+        .playlist-item:hover { background: rgba(255,255,255,0.05); color: #fff; }
+        .playlist-item.active { color: var(--primary-green); font-weight: 700; background: var(--green-soft); }
 
-        .main-content { flex-grow: 1; padding: 32px 36px; overflow-y: auto; display: flex; flex-direction: column; }
-        .workspace-plane { display: flex; flex-direction: column; gap: 20px; max-width: 980px; }
-        .card { background: var(--card-bg); padding: 22px 26px; border-radius: 10px; border: 1px solid var(--border-color); position: relative; }
-        .badge-purple { background: var(--purple-badge-bg); color: var(--purple-badge-text); padding: 4px 10px; border-radius: 4px; font-size: 11px; font-weight: 800; display: inline-block; margin-bottom: 12px; letter-spacing: 0.8px; text-transform: uppercase; }
-        input[type="text"], input[type="password"], input[type="number"], select { width: 100%; background: #161724; color: #fff; border: 1px solid var(--border-color); padding: 12px 14px; border-radius: 6px; box-sizing: border-box; font-size: 13px; }
-        
-        .btn-green { background: var(--primary-green); color: #fff; border: none; padding: 10px 22px; border-radius: 20px; font-weight: 700; font-size: 13px; cursor: pointer; }
-        .btn-green:hover { background: var(--primary-hover); }
-        .btn-outline-green { background: rgba(29, 185, 84, 0.08); color: var(--primary-green); border: 1px solid var(--primary-green); padding: 9px 18px; border-radius: 20px; font-weight: 700; font-size: 13px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
-        .btn-outline-green:hover { background: rgba(29, 185, 84, 0.18); }
-        .btn-dark { background: #181926; color: #fff; border: 1px solid var(--border-color); padding: 10px 22px; border-radius: 20px; font-weight: 700; font-size: 13px; cursor: pointer; }
-        .btn-red-outline { background: rgba(233, 20, 41, 0.05); color: var(--error-red); border: 1px solid var(--error-red); padding: 10px 20px; border-radius: 20px; font-weight: 700; font-size: 13px; cursor: pointer; }
-        .btn-clear-x { background: rgba(233, 20, 41, 0.1); color: var(--error-red); border: 1px solid var(--error-red); padding: 8px 14px; border-radius: 6px; font-weight: bold; cursor: pointer; font-size: 12px; }
+        /* ---------- main area ---------- */
+        .main-content { flex-grow: 1; padding: 34px 40px 60px; overflow-y: auto; display: flex; flex-direction: column; }
+        .workspace-plane { display: flex; flex-direction: column; gap: 22px; max-width: 1040px; width: 100%; }
+        .workspace-plane h1 { font-weight: 900; letter-spacing: 0.5px; }
+        .page-sub { color: var(--text-muted); font-size: 13.5px; margin: -14px 0 4px; }
+        .card { background: linear-gradient(180deg, var(--card-bg-2), var(--card-bg)); padding: 24px 26px; border-radius: var(--radius); border: 1px solid var(--border-color); position: relative; box-shadow: var(--shadow); }
+        .card > h3:first-child { font-size: 16.5px; font-weight: 800; }
+        .badge-purple { background: var(--purple-badge-bg); color: var(--purple-badge-text); padding: 5px 11px; border-radius: 999px; font-size: 10.5px; font-weight: 800; display: inline-block; margin-bottom: 12px; letter-spacing: 1.2px; text-transform: uppercase; border: 1px solid rgba(192,140,255,0.25); }
+        label { color: var(--text-muted); }
+        input[type="text"], input[type="password"], input[type="number"], select, textarea {
+            width: 100%; background: #0a0c13; color: #fff; border: 1px solid var(--border-strong); padding: 12px 14px; border-radius: 10px; box-sizing: border-box; font-size: 13.5px; transition: border-color .15s, box-shadow .15s; font-family: inherit; }
+        input[type="text"]:focus, input[type="password"]:focus, input[type="number"]:focus, select:focus, textarea:focus { outline: none; border-color: var(--primary-green); box-shadow: 0 0 0 3px rgba(29,185,84,0.18); }
+        input::placeholder { color: var(--text-dim); }
 
-        .switch { position: relative; display: inline-block; width: 46px; height: 24px; }
+        button { font-family: inherit; transition: transform .08s, background .15s, border-color .15s, box-shadow .15s, opacity .15s; }
+        button:active { transform: scale(0.97); }
+        button:disabled { opacity: 0.55; cursor: default; }
+        .btn-green { background: linear-gradient(180deg, #22c95f, #18a84b); color: #fff; border: none; padding: 10px 22px; border-radius: 999px; font-weight: 800; font-size: 13px; cursor: pointer; box-shadow: 0 6px 18px rgba(29,185,84,0.25); }
+        .btn-green:hover { background: linear-gradient(180deg, #2bdc6b, #1db954); }
+        .btn-outline-green { background: var(--green-soft); color: #4be08a; border: 1px solid rgba(29,185,84,0.55); padding: 9px 18px; border-radius: 999px; font-weight: 700; font-size: 13px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+        .btn-outline-green:hover { background: rgba(29, 185, 84, 0.22); border-color: var(--primary-green); }
+        .btn-dark { background: rgba(255,255,255,0.05); color: #fff; border: 1px solid var(--border-strong); padding: 10px 20px; border-radius: 999px; font-weight: 700; font-size: 13px; cursor: pointer; }
+        .btn-dark:hover { background: rgba(255,255,255,0.09); }
+        .btn-red-outline { background: rgba(240, 56, 78, 0.07); color: #ff6b7d; border: 1px solid rgba(240,56,78,0.6); padding: 10px 20px; border-radius: 999px; font-weight: 700; font-size: 13px; cursor: pointer; }
+        .btn-red-outline:hover { background: rgba(240, 56, 78, 0.15); }
+        .btn-clear-x { background: rgba(240, 56, 78, 0.1); color: #ff6b7d; border: 1px solid rgba(240,56,78,0.6); padding: 8px 14px; border-radius: 10px; font-weight: bold; cursor: pointer; font-size: 12px; }
+
+        .switch { position: relative; display: inline-block; width: 48px; height: 26px; flex-shrink: 0; }
         .switch input { opacity: 0; width: 0; height: 0; }
-        .slider { position: absolute; cursor: pointer; top: 0; left: 0; right: 0; bottom: 0; background-color: #2b2e42; border-radius: 34px; transition: .3s; }
-        .slider:before { position: absolute; content: ""; height: 16px; width: 18px; left: 4px; bottom: 4px; background-color: white; border-radius: 50%; transition: .3s; }
+        .slider { position: absolute; cursor: pointer; inset: 0; background-color: #262a3d; border-radius: 34px; transition: .25s; }
+        .slider:before { position: absolute; content: ""; height: 20px; width: 20px; left: 3px; bottom: 3px; background-color: white; border-radius: 50%; transition: .25s; box-shadow: 0 2px 6px rgba(0,0,0,0.4); }
         input:checked + .slider { background-color: var(--primary-green); }
-        input:checked + .slider:before { transform: translateX(20px); }
+        input:checked + .slider:before { transform: translateX(22px); }
         .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
         .grid-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 16px; }
-        .drop-box { border: 2px dashed var(--primary-green); background: rgba(29, 185, 84, 0.02); padding: 22px; text-align: center; border-radius: 8px; cursor: pointer; font-weight: 700; color: var(--primary-green); display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 14px; }
-        .drop-box.drag-over { background: rgba(29, 185, 84, 0.15); border-color: var(--primary-hover); }
-        .telemetry-bar { background: #0c0d14; padding: 12px 16px; border-radius: 6px; font-family: monospace; font-size: 12.5px; color: var(--primary-green); border: 1px solid #151624; }
+        .drop-box { border: 1.5px dashed rgba(29,185,84,0.6); background: rgba(29, 185, 84, 0.04); padding: 20px; text-align: center; border-radius: 12px; cursor: pointer; font-weight: 700; color: #4be08a; display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 13.5px; transition: background .15s, border-color .15s; }
+        .drop-box:hover { background: rgba(29, 185, 84, 0.09); }
+        .drop-box.drag-over { background: rgba(29, 185, 84, 0.16); border-color: var(--primary-hover); }
+        .telemetry-bar { background: #07080d; padding: 12px 16px; border-radius: 10px; font-family: "Cascadia Mono", Consolas, monospace; font-size: 12.5px; color: #4be08a; border: 1px solid var(--border-color); line-height: 1.5; }
 
-        .analysis-box { background: #0c0d15; border: 1px solid var(--border-color); border-radius: 6px; padding: 14px; margin-top: 10px; }
-        .est-label { font-size: 12px; color: var(--text-muted); display: flex; justify-content: space-between; margin-bottom: 6px; }
-        .est-value { color: #fff; font-weight: bold; font-family: monospace; }
+        .analysis-box { background: rgba(0,0,0,0.25); border: 1px solid var(--border-color); border-radius: 12px; padding: 14px; margin-top: 10px; }
+        .est-label { font-size: 12.5px; color: var(--text-muted); display: flex; justify-content: space-between; margin-bottom: 7px; }
+        .est-value { color: #fff; font-weight: bold; font-family: "Cascadia Mono", Consolas, monospace; }
 
-        /* Android draws the app under the status bar: keep the top bar (and the logo) below it. */
-        body.mobile .sidebar { padding-top: max(40px, env(safe-area-inset-top)); }
+        /* ---------- developer panel sections ---------- */
+        .dev-hero { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; flex-wrap: wrap; }
+        .section-nav { position: sticky; top: -34px; z-index: 5; display: flex; gap: 8px; flex-wrap: wrap; padding: 10px 0; background: linear-gradient(180deg, var(--bg-color) 70%, transparent); }
+        .section-nav a { color: var(--text-muted); text-decoration: none; font-size: 12.5px; font-weight: 700; padding: 7px 13px; border-radius: 999px; border: 1px solid var(--border-strong); background: rgba(255,255,255,0.03); }
+        .section-nav a:hover { color: #fff; border-color: var(--primary-green); }
+        .section-title { display: flex; align-items: center; gap: 10px; margin: 14px 0 -6px; font-size: 11.5px; font-weight: 800; letter-spacing: 2px; text-transform: uppercase; color: var(--text-dim); scroll-margin-top: 60px; }
+        .section-title::after { content: ""; flex: 1; height: 1px; background: var(--border-color); }
+        .section-title .num { color: var(--primary-green); }
+
+        /* ---------- player ---------- */
+        .player-card { background: radial-gradient(700px 260px at 15% 0%, rgba(29,185,84,0.16), transparent 70%), linear-gradient(180deg, #141829, #0f111a); }
+        .now-row { display: flex; align-items: center; gap: 18px; margin-bottom: 18px; }
+        .now-art { width: 72px; height: 72px; border-radius: 14px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; font-size: 30px;
+                   background: conic-gradient(from 210deg, #1db954, #7c4dff, #1db954); box-shadow: 0 10px 26px rgba(29,185,84,0.25); }
+        .now-art.playing { animation: artpulse 2.4s ease-in-out infinite; }
+        @keyframes artpulse { 0%,100% { box-shadow: 0 10px 26px rgba(29,185,84,0.25); } 50% { box-shadow: 0 10px 40px rgba(29,185,84,0.55); } }
+        .now-title { font-size: 19px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .now-meta { font-size: 12.5px; margin-top: 4px; line-height: 1.45; }
+        .seek-row { display: flex; align-items: center; gap: 12px; font-family: "Cascadia Mono", Consolas, monospace; font-size: 12px; color: var(--text-muted); }
+        .seek-row input[type=range] { flex: 1; }
+        input[type=range] { accent-color: var(--primary-green); cursor: pointer; }
+        .transport { display: flex; align-items: center; justify-content: center; gap: 10px; margin: 16px 0 6px; flex-wrap: wrap; }
+        .icon-btn { background: transparent; border: 1px solid transparent; color: #cfd3e0; width: 42px; height: 42px; border-radius: 50%; font-size: 16px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+        .icon-btn:hover { background: rgba(255,255,255,0.07); color: #fff; }
+        .icon-btn.on { color: var(--primary-green); background: var(--green-soft); border-color: rgba(29,185,84,0.4); }
+        .transport .btn-dark { padding: 10px 18px; }
+        .transport #btnTogglePlayPause { min-width: 120px; padding: 13px 26px; font-size: 14.5px; }
+        .player-foot { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border-color); }
+        .volume-box { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-muted); }
+        .volume-box input[type=range] { width: 140px; padding: 0; margin: 0; }
+        .volume-box span { min-width: 38px; font-family: "Cascadia Mono", Consolas, monospace; }
+        .media-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+        .media-tools select { width: auto; padding: 8px 12px; border-radius: 999px; font-size: 12.5px; }
+
+        body.mobile .sidebar { padding-top: calc(16px + max(28px, var(--safe-top))); }
         body.mobile .logo { padding: 6px 0; }
-        .modal-overlay { position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0, 0, 0, 0.75); display: none; align-items: center; justify-content: center; z-index: 1000; }
+        .modal-overlay { position: fixed; inset: 0; background: rgba(3, 4, 8, 0.72); backdrop-filter: blur(6px); display: none; align-items: center; justify-content: center; z-index: 1000; }
         .licence-card summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 10px; font-size: 16px; font-weight: 800; user-select: none; }
         .licence-card summary::-webkit-details-marker { display: none; }
         .licence-card summary::after { content: "▸"; margin-left: auto; color: var(--text-muted); transition: transform 0.2s; }
         .licence-card[open] summary::after { transform: rotate(90deg); }
-        .licence-state { font-size: 11px; font-weight: 800; letter-spacing: 0.6px; text-transform: uppercase; color: var(--primary-green); border: 1px solid var(--primary-green); border-radius: 10px; padding: 2px 8px; }
-        .volume-box { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-muted); margin-left: 6px; }
-        .volume-box input[type=range] { width: 120px; accent-color: var(--primary-green); padding: 0; margin: 0; }
-        .volume-box span { min-width: 38px; font-family: monospace; }
-        .update-banner { display: none; align-items: center; gap: 12px; flex-wrap: wrap; background: #10261a; border: 1px solid var(--primary-green); border-radius: 10px; padding: 12px 16px; font-size: 13.5px; }
+        .licence-state { font-size: 10.5px; font-weight: 800; letter-spacing: 0.8px; text-transform: uppercase; color: var(--primary-green); border: 1px solid rgba(29,185,84,0.6); background: var(--green-soft); border-radius: 999px; padding: 3px 10px; }
+        .update-banner { display: none; align-items: center; gap: 12px; flex-wrap: wrap; background: linear-gradient(90deg, rgba(29,185,84,0.16), rgba(29,185,84,0.05)); border: 1px solid rgba(29,185,84,0.6); border-radius: 14px; padding: 12px 16px; font-size: 13.5px; }
         .licence-line { font-size: 13px; color: var(--text-muted); line-height: 1.6; }
         .licence-line b { color: #fff; }
-        /* Phones: sidebar becomes a top bar, cards use the full width. */
+        details > summary { outline: none; }
+        /* Phones: sidebar becomes a top bar, cards use the full width, nothing hides under the
+           status bar or the navigation/gesture bar (whatever the phone's display settings). */
         @media (max-width: 760px) {
             body { flex-direction: column; height: auto; min-height: 100vh; overflow: auto; }
             .sidebar { width: 100%; border-right: none; border-bottom: 1px solid var(--border-color); padding: 12px 16px; }
-            .logo { margin-bottom: 10px; }
+            .logo-sub { margin-bottom: 12px; }
+            .nav-item.active::before { display: none; }
             .sidebar-playlist { margin-top: 8px; }
             .playlist-content { max-height: 200px; }
-            .main-content { overflow: visible !important; padding: 16px; }
+            .main-content { overflow: visible !important; padding: 16px 16px calc(120px + var(--safe-bottom)); }
             .workspace-plane { max-width: 100%; }
-            .card { padding: 16px !important; }
+            .card { padding: 16px !important; border-radius: 14px; }
             h1 { font-size: 20px !important; }
-            .modal-card { width: calc(100vw - 32px); box-sizing: border-box; }
+            .grid-2, .grid-3 { grid-template-columns: 1fr; }
+            .modal-card { width: calc(100vw - 32px); box-sizing: border-box; max-height: calc(100vh - 80px); overflow-y: auto; }
             button { white-space: normal; }
             .card div[style*="display: flex"] { flex-wrap: wrap; }
             #btnExportProcessedTrack { margin-left: 0 !important; width: 100%; }
+            .section-nav { position: static; }
+            .now-art { width: 56px; height: 56px; font-size: 24px; }
+            .volume-box input[type=range] { width: 100%; }
+            .volume-box { flex: 1; }
         }
-        .modal-card { background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 12px; padding: 28px; width: 440px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.8); }
-            body.mobile #btnScreenshot { display: none; }
+        body.mobile .main-content { padding-bottom: calc(140px + var(--safe-bottom)); }
+        .modal-card { background: linear-gradient(180deg, var(--card-bg-2), var(--card-bg)); border: 1px solid var(--border-strong); border-radius: 18px; padding: 28px; width: 440px; box-shadow: 0 24px 60px rgba(0, 0, 0, 0.7); }
+        body.mobile #btnScreenshot { display: none; }
     </style>
 </head>
 <body>
     <!-- LEFT SIDEBAR -->
     <div class="sidebar">
         <div class="logo" id="lblAppLogo" style="user-select: none;">🧬 DIVIORA</div>
+        <div class="logo-sub">Psychoacoustics</div>
         <div class="nav-item active" id="menuActivation" onclick="switchPanelView('activation')">🔑 Activation</div>
         <div class="nav-item" id="menuConsumer" style="display: none;" onclick="switchPanelView('consumer')">🎵 Consumer Deck</div>
         <div class="nav-item" id="menuDeveloper" style="display: none;" onclick="switchPanelView('developer')">🛡️ Master Security</div>
@@ -132,24 +208,38 @@
             <!-- CONSUMER VIEW -->
             <div id="panelConsumerView" style="display: flex; flex-direction: column; gap: 20px;">
                 <h1 style="margin:0 0 10px 0; font-size: 26px;">DIVIORA CONSUMER PANEL</h1>
+                <div class="page-sub">Your music and videos, played with the Diviora sound profile.</div>
 
-                <div class="card">
-                    <h3 style="margin: 0 0 12px 0;">🔊 Unified Audio Processing Core</h3>
-                    <div id="lblAudioStreamSource" style="color:var(--primary-green); font-size: 13.5px; font-weight:800; margin-bottom: 16px;">System Sound Idle</div>
-                    
-                    <div class="drop-box" id="dropZoneMedia">
-                        📁 Drag & Drop Local Audio Files or Folders Here to Play
+                <div class="card player-card">
+                    <h3 style="margin: 0 0 16px 0;">🔊 Unified Audio Processing Core</h3>
+                    <div class="now-row">
+                        <div class="now-art" id="boxNowArt">♪</div>
+                        <div style="min-width: 0; flex: 1;">
+                            <div class="now-title" id="lblNowTitle">Nothing playing</div>
+                            <div class="now-meta" id="lblAudioStreamSource" style="color:var(--primary-green); font-weight:700;">System Sound Idle</div>
+                        </div>
                     </div>
-                    <input type="file" id="mediaFileInput" style="display:none;" multiple accept="audio/*" />
-
-                    <div style="margin-top: 16px; border-top: 1px solid var(--border-color); padding-top: 16px; display: flex; gap: 10px; align-items: center;">
+                    <div class="seek-row">
+                        <span id="lblPosition">0:00</span>
+                        <input type="range" id="rngSeek" min="0" max="1000" value="0" step="1" aria-label="Position" disabled />
+                        <span id="lblDuration">–:––</span>
+                    </div>
+                    <div class="transport">
+                        <button class="icon-btn" id="btnShuffle" title="Shuffle">🔀</button>
                         <button class="btn-dark" id="btnPrevTrack">⏮ Prev</button>
                         <button class="btn-green" id="btnTogglePlayPause">▶ Play</button>
                         <button class="btn-dark" id="btnStopPlayback">⏹ Stop</button>
                         <button class="btn-dark" id="btnNextTrack">Next ⏭</button>
-                        <span class="volume-box" title="Volume">🔊 <input type="range" id="rngVolume" min="0" max="100" value="100" aria-label="Volume" /> <span id="lblVolume">100%</span></span>
+                        <button class="icon-btn" id="btnRepeat" title="Repeat: off">🔁</button>
+                    </div>
+                    <div class="player-foot">
+                        <span class="volume-box" title="Volume"><button class="icon-btn" id="btnMute" title="Mute" style="width:36px;height:36px;">🔊</button><input type="range" id="rngVolume" min="0" max="100" value="100" aria-label="Volume" /> <span id="lblVolume">100%</span></span>
                         <button class="btn-outline-green" id="btnExportProcessedTrack" style="margin-left: auto;">📥 Download Processed Audio</button>
                     </div>
+                    <div class="drop-box" id="dropZoneMedia" style="margin-top: 16px;">
+                        📁 Drag & Drop Local Audio Files or Folders Here to Play
+                    </div>
+                    <input type="file" id="mediaFileInput" style="display:none;" multiple accept="audio/*" />
                 </div>
 
                 <div class="card">
@@ -162,6 +252,13 @@
                     </div>
                     <input type="file" id="mediaVideoInput" style="display:none;" accept="video/*,audio/*,.mkv,.mp4,.webm,.mov,.mp3,.m4a,.wav,.flac,.ogg" />
                     <div id="lblMediaProcessing" style="font-size: 12.5px; color: var(--text-muted); margin-top: 10px;"></div>
+                    <div class="media-tools" id="boxMediaTools" style="display: none;">
+                        <label style="font-size: 12.5px;">Speed</label>
+                        <select id="selVideoSpeed"><option value="0.5">0.5×</option><option value="0.75">0.75×</option><option value="1" selected>1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option></select>
+                        <button class="icon-btn" id="btnVideoLoop" title="Repeat this video">🔁</button>
+                        <button class="icon-btn" id="btnVideoPip" title="Picture in picture">🗗</button>
+                        <button class="icon-btn" id="btnVideoFullscreen" title="Full screen">⛶</button>
+                    </div>
                     <video id="vidPlayer" controls playsinline style="display: none; width: 100%; max-height: 460px; margin-top: 12px; background: #000; border-radius: 8px;"></video>
                     <div id="boxYouTube" style="display: none; position: relative; width: 100%; padding-top: 56.25%; margin-top: 12px;">
                         <iframe id="ytFrame" title="YouTube player" style="position: absolute; inset: 0; width: 100%; height: 100%; border: 0; border-radius: 8px;"
@@ -215,85 +312,19 @@
 
             <!-- MASTER SECURITY DEVELOPER VIEW -->
             <div id="panelDeveloperView" style="display: none; flex-direction: column; gap: 18px;">
-                <div>
+                <div class="dev-hero">
+<div>
                     <div class="badge-purple">REAL-TIME TELEMETRY SUITE</div>
                     <h2 style="margin: 0; font-size: 22px;">System Processing Core & Real-Time Inspection</h2>
                 </div>
-
-                <!-- DEVICE & EDITABLE CHANNEL CONFIGURATION (>7.1 CUSTOMIZABLE) -->
-                <div class="card">
-                    <h3 style="margin: 0 0 12px 0;">🎧 Device & Channel Configuration</h3>
-                    <div class="grid-2">
-                        <div>
-                            <label style="font-size: 11.5px; color: var(--text-muted); display: block; margin-bottom: 6px;">Device:</label>
-                            <select id="selDetectedDevices">
-                                <option>Scanning audio hardware interfaces...</option>
-                            </select>
-                        </div>
-                        <div>
-                            <label style="font-size: 11.5px; color: var(--text-muted); display: block; margin-bottom: 6px;">Channel configuration:</label>
-                            <select id="selChannelConfig" onchange="toggleCustomChannelInput()">
-                                <option value="From device (7.1 Surround)">From device (7.1 Surround)</option>
-                                <option value="From device (5.1 Surround)">From device (5.1 Surround)</option>
-                                <option value="From device (Stereo)">From device (Stereo)</option>
-                                <option value="Custom Array...">Custom Array (>7.1 Channels)...</option>
-                            </select>
-                            <input type="text" id="txtCustomChannelArray" placeholder="Enter Custom Channels (e.g. 16, 24, or 9.1.6 Array)" style="display: none; margin-top: 8px;" value="16 Channels (9.1.6)" />
-                        </div>
-                    </div>
                 </div>
+                <nav class="section-nav">
+                    <a href="#secEngine">⚙️ Engine</a><a href="#secAnalysis">🎛️ Device &amp; analysis</a><a href="#secWatermark">🌊 Watermark</a><a href="#secUsers">📡 Users</a><a href="#secSecurity">🔐 Security</a><a href="#secTest">🎚️ Test signal</a>
+                </nav>
 
-                <!-- ANALYSIS PANEL SETTINGS & DYNAMIC ESTIMATED PROPERTIES -->
+                <div class="section-title" id="secEngine"><span class="num">01</span> Configuration &amp; system engine</div>
                 <div class="card">
-                    <h3 style="margin: 0 0 12px 0;">🎛️ Analysis Panel Settings</h3>
-                    <div class="grid-2">
-                        <div class="analysis-box">
-                            <h4 style="margin:0 0 10px 0; font-size: 13px; color: var(--purple-text);">Settings</h4>
-                            <div style="margin-bottom: 8px;">
-                                <label style="font-size: 11.5px; color: var(--text-muted); display: block; margin-bottom: 4px;">Start from:</label>
-                                <select id="selStartFrom" title="config.txt = the uploaded file; master_matrix.txt = what Windows audio runs (configuration + watermark)">
-                                    <option value="config.txt">config.txt</option>
-                                    <option value="master_matrix.txt">master_matrix.txt</option>
-                                </select>
-                            </div>
-                            <div style="margin-bottom: 8px;">
-                                <label style="font-size: 11.5px; color: var(--text-muted); display: block; margin-bottom: 4px;">Channel:</label>
-                                <select id="selChannelSelect">
-                                    <option value="L">L</option>
-                                    <option value="R">R</option>
-                                    <option value="C">C</option>
-                                    <option value="LFE">LFE</option>
-                                    <option value="Ls">Ls</option>
-                                    <option value="Rs">Rs</option>
-                                    <option value="Lb">Lb</option>
-                                    <option value="Rb">Rb</option>
-                                </select>
-                            </div>
-                            <div>
-                                <label style="font-size: 11.5px; color: var(--text-muted); display: block; margin-bottom: 4px;">Resolution:</label>
-                                <input type="number" id="numResolution" title="Frequency points evaluated (64 to 16384)" value="8388608" placeholder="Custom resolution (e.g. 8388608)" />
-                            </div>
-                        </div>
-
-                        <!-- DYNAMIC DYNAMIC ESTIMATED PROPERTIES (NON-DUMMY) -->
-                        <div class="analysis-box">
-                            <h4 style="margin:0 0 10px 0; font-size: 13px; color: var(--primary-green);">Estimated properties</h4>
-                            <div class="est-label"><span>Peak gain:</span><span class="est-value" id="valPeakGain">–</span></div>
-                            <div class="est-label"><span>Latency:</span><span class="est-value" id="valLatency">–</span></div>
-                            <div class="est-label"><span>Init. time:</span><span class="est-value" id="valInitTime">–</span></div>
-                            <div class="est-label"><span>CPU usage:</span><span class="est-value" id="valCpuUsage">–</span></div>
-                            <div id="lblAnalysisNote" style="font-size: 11.5px; color: var(--text-muted); margin-top: 8px; line-height: 1.45;"></div>
-                        </div>
-                    </div>
-
-                    <!-- CONCISE ACTION BUTTONS (APPLY & DISABLE) -->
-                    <div style="display: flex; gap: 10px; margin-top: 14px;">
-                        <button class="btn-green" id="btnApplyAnalysisSettings">Apply Matrix</button>
-                        <button class="btn-red-outline" id="btnDisableAnalysisSettings">Disable Matrix</button>
-                    </div>
-                </div>
-
-                <div class="card">
+                    <h3 style="margin: 0 0 14px 0;">⚙️ Configuration &amp; Windows Audio Engine</h3>
                     <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px;">
                         <span style="font-size: 13.5px; color: #ddd;">Active target driver configuration matrices synchronization:</span>
                         <div style="display: flex; align-items: center; gap: 10px;">
@@ -350,6 +381,79 @@
                     </details>
                 </div>
 
+                <div class="section-title" id="secAnalysis"><span class="num">02</span> Device &amp; analysis</div>
+                <div class="card">
+                    <h3 style="margin: 0 0 12px 0;">🎧 Device & Channel Configuration</h3>
+                    <div class="grid-2">
+                        <div>
+                            <label style="font-size: 11.5px; color: var(--text-muted); display: block; margin-bottom: 6px;">Device:</label>
+                            <select id="selDetectedDevices">
+                                <option>Scanning audio hardware interfaces...</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label style="font-size: 11.5px; color: var(--text-muted); display: block; margin-bottom: 6px;">Channel configuration:</label>
+                            <select id="selChannelConfig" onchange="toggleCustomChannelInput()">
+                                <option value="From device (7.1 Surround)">From device (7.1 Surround)</option>
+                                <option value="From device (5.1 Surround)">From device (5.1 Surround)</option>
+                                <option value="From device (Stereo)">From device (Stereo)</option>
+                                <option value="Custom Array...">Custom Array (>7.1 Channels)...</option>
+                            </select>
+                            <input type="text" id="txtCustomChannelArray" placeholder="Enter Custom Channels (e.g. 16, 24, or 9.1.6 Array)" style="display: none; margin-top: 8px;" value="16 Channels (9.1.6)" />
+                        </div>
+                    </div>
+                </div>
+
+                <div class="card">
+                    <h3 style="margin: 0 0 12px 0;">🎛️ Analysis Panel Settings</h3>
+                    <div class="grid-2">
+                        <div class="analysis-box">
+                            <h4 style="margin:0 0 10px 0; font-size: 13px; color: var(--purple-text);">Settings</h4>
+                            <div style="margin-bottom: 8px;">
+                                <label style="font-size: 11.5px; color: var(--text-muted); display: block; margin-bottom: 4px;">Start from:</label>
+                                <select id="selStartFrom" title="config.txt = the uploaded file; master_matrix.txt = what Windows audio runs (configuration + watermark)">
+                                    <option value="config.txt">config.txt</option>
+                                    <option value="master_matrix.txt">master_matrix.txt</option>
+                                </select>
+                            </div>
+                            <div style="margin-bottom: 8px;">
+                                <label style="font-size: 11.5px; color: var(--text-muted); display: block; margin-bottom: 4px;">Channel:</label>
+                                <select id="selChannelSelect">
+                                    <option value="L">L</option>
+                                    <option value="R">R</option>
+                                    <option value="C">C</option>
+                                    <option value="LFE">LFE</option>
+                                    <option value="Ls">Ls</option>
+                                    <option value="Rs">Rs</option>
+                                    <option value="Lb">Lb</option>
+                                    <option value="Rb">Rb</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label style="font-size: 11.5px; color: var(--text-muted); display: block; margin-bottom: 4px;">Resolution:</label>
+                                <input type="number" id="numResolution" title="Frequency points evaluated (64 to 16384)" value="8388608" placeholder="Custom resolution (e.g. 8388608)" />
+                            </div>
+                        </div>
+
+                        <!-- DYNAMIC DYNAMIC ESTIMATED PROPERTIES (NON-DUMMY) -->
+                        <div class="analysis-box">
+                            <h4 style="margin:0 0 10px 0; font-size: 13px; color: var(--primary-green);">Estimated properties</h4>
+                            <div class="est-label"><span>Peak gain:</span><span class="est-value" id="valPeakGain">–</span></div>
+                            <div class="est-label"><span>Latency:</span><span class="est-value" id="valLatency">–</span></div>
+                            <div class="est-label"><span>Init. time:</span><span class="est-value" id="valInitTime">–</span></div>
+                            <div class="est-label"><span>CPU usage:</span><span class="est-value" id="valCpuUsage">–</span></div>
+                            <div id="lblAnalysisNote" style="font-size: 11.5px; color: var(--text-muted); margin-top: 8px; line-height: 1.45;"></div>
+                        </div>
+                    </div>
+
+                    <!-- CONCISE ACTION BUTTONS (APPLY & DISABLE) -->
+                    <div style="display: flex; gap: 10px; margin-top: 14px;">
+                        <button class="btn-green" id="btnApplyAnalysisSettings">Apply Matrix</button>
+                        <button class="btn-red-outline" id="btnDisableAnalysisSettings">Disable Matrix</button>
+                    </div>
+                </div>
+
+                <div class="section-title" id="secWatermark"><span class="num">03</span> Watermark</div>
                 <div class="card">
                     <h3 style="margin: 0 0 14px 0; font-size: 16px;">🌊 Steganographic Spectral Watermarking Suite</h3>
                     
@@ -417,6 +521,7 @@
                     </div>
                 </div>
 
+                <div class="section-title" id="secUsers"><span class="num">04</span> Users &amp; publishing</div>
                 <div class="card">
                     <h3 style="margin: 0 0 8px 0;">📡 Publish to Users (end-to-end encrypted)</h3>
                     <p style="font-size: 12.5px; color: var(--text-muted); margin: 0 0 12px 0; line-height: 1.5;">Sends the current configuration only to your own licence server, encrypted separately for each activated device (one licence = one device). The server stores only the encrypted form and cannot read it; a device can only open the copy made for it. Nothing is sent until you press Publish.</p>
@@ -439,6 +544,7 @@
                     <input type="text" id="txtGeneratedTokenDisplay" readonly placeholder="Generated Whitelisted Key Token Will Appear Here" />
                 </div>
 
+                <div class="section-title" id="secSecurity"><span class="num">05</span> Security</div>
                 <div class="card">
                     <h3 style="margin: 0 0 12px 0;">🔐 Developer Password</h3>
                     <p style="font-size: 12.5px; color: var(--text-muted); margin: 0 0 12px 0; line-height: 1.5;">Change the password <b>on this device</b>: it works immediately here and the old one stops working here. To use the new password on your other devices too, change it there the same way (enter your current password there). Users cannot create a developer password: the change only works with the real current password or recovery key.</p>
@@ -450,7 +556,7 @@
                     <textarea id="txtDevAccessFile" readonly style="display:none; width: 100%; box-sizing: border-box; margin-top: 12px; height: 140px; background: #0c0d14; color: var(--primary-green); border: 1px solid var(--border-color); border-radius: 6px; font-family: monospace; font-size: 11.5px; padding: 10px;"></textarea>
                 </div>
 
-
+                <div class="section-title" id="secTest"><span class="num">06</span> Test signal</div>
                 <div class="card">
                     <div style="display: flex; justify-content: space-between; align-items: center;">
                         <div>
@@ -927,8 +1033,66 @@
             l.style.color = color || 'var(--primary-green)';
         }
         function setPlayButton() {
-            document.getElementById('btnTogglePlayPause').innerText = (isPlayingState && !isPausedState) ? "⏸ Pause" : "▶ Play";
+            const playing = isPlayingState && !isPausedState;
+            document.getElementById('btnTogglePlayPause').innerText = playing ? "⏸ Pause" : "▶ Play";
+            document.getElementById('boxNowArt').classList.toggle('playing', playing);
         }
+        function setNowTitle(name) {
+            // Library copies are stored as "<id>_<name>": show the original name.
+            document.getElementById('lblNowTitle').innerText = (name || "Nothing playing").replace(/^[0-9a-f]{8,}_/, '');
+        }
+
+        // Player modes: shuffle, repeat (off / all / one), mute, seek.
+        let shuffleOn = false, repeatMode = 'off', seekDragging = false, lastDuration = 0, volumeBeforeMute = 100;
+        function resetSeek() {
+            const r = document.getElementById('rngSeek');
+            r.value = 0; r.disabled = true; lastDuration = 0;
+            document.getElementById('lblPosition').innerText = '0:00';
+            document.getElementById('lblDuration').innerText = '–:––';
+        }
+        function nextIndex(auto) {
+            const n = playlistQueue.length;
+            if (!n) return -1;
+            if (auto && repeatMode === 'one') return activeTrackIndex;
+            if (shuffleOn && n > 1) { let i; do { i = Math.floor(Math.random() * n); } while (i === activeTrackIndex); return i; }
+            if (activeTrackIndex + 1 < n) return activeTrackIndex + 1;
+            return (!auto || repeatMode === 'all') ? 0 : -1;
+        }
+        document.getElementById('btnShuffle').addEventListener('click', (e) => {
+            shuffleOn = !shuffleOn;
+            e.currentTarget.classList.toggle('on', shuffleOn);
+            e.currentTarget.title = shuffleOn ? "Shuffle: on" : "Shuffle";
+        });
+        document.getElementById('btnRepeat').addEventListener('click', (e) => {
+            repeatMode = repeatMode === 'off' ? 'all' : repeatMode === 'all' ? 'one' : 'off';
+            const b = e.currentTarget;
+            b.classList.toggle('on', repeatMode !== 'off');
+            b.innerText = repeatMode === 'one' ? '🔂' : '🔁';
+            b.title = "Repeat: " + (repeatMode === 'all' ? "all tracks" : repeatMode === 'one' ? "this track" : "off");
+        });
+        document.getElementById('btnMute').addEventListener('click', () => {
+            const rng = document.getElementById('rngVolume');
+            if (parseInt(rng.value) > 0) { volumeBeforeMute = parseInt(rng.value); rng.value = 0; }
+            else { rng.value = volumeBeforeMute || 100; }
+            rng.dispatchEvent(new Event('input'));
+        });
+        document.getElementById('rngVolume').addEventListener('input', (e) => {
+            const v = parseInt(e.target.value);
+            document.getElementById('btnMute').innerText = v === 0 ? '🔇' : v < 50 ? '🔉' : '🔊';
+        });
+        (function () {
+            const r = document.getElementById('rngSeek');
+            r.addEventListener('input', () => {
+                seekDragging = true;
+                if (lastDuration > 0) document.getElementById('lblPosition').innerText = fmtTime(r.value / 1000 * lastDuration);
+            });
+            r.addEventListener('change', async () => {
+                if (lastDuration > 0 && isPlayingState) {
+                    try { await invokeCmd('seek_playback', { position: r.value / 1000 * lastDuration }); } catch (e) {}
+                }
+                setTimeout(() => { seekDragging = false; }, 600);
+            });
+        })();
 
         async function playTrackIndex(idx) {
             if (!playlistQueue[idx]) return;
@@ -941,7 +1105,9 @@
                 isPlayingState = true;
                 isPausedState = false;
                 silentSince = 0;
-                setPlayerLabel("Playing: " + currentTrackName);
+                setNowTitle(currentTrackName);
+                resetSeek();
+                setPlayerLabel("Starting…");
             } catch (err) {
                 isPlayingState = false;
                 isPausedState = false;
@@ -1018,7 +1184,7 @@
             if (!isPlayingState) { await playTrackIndex(activeTrackIndex || 0); return; }
             isPausedState = !isPausedState;
             try { await invokeCmd('pause_playback', { paused: isPausedState }); } catch (e) {}
-            setPlayerLabel((isPausedState ? "Paused: " : "Playing: ") + currentTrackName);
+            setPlayerLabel(isPausedState ? "⏸ Paused" : "▶ Playing");
             setPlayButton();
         });
 
@@ -1027,6 +1193,7 @@
             isPlayingState = false;
             isPausedState = false;
             setPlayButton();
+            resetSeek();
             setPlayerLabel("Playback Stopped", 'var(--text-muted)');
         });
 
@@ -1102,6 +1269,20 @@
             });
             document.getElementById('txtMediaUrl').addEventListener('keydown', (e) => { if (e.key === 'Enter') document.getElementById('btnPlayUrl').click(); });
             document.getElementById('btnCloseMedia').addEventListener('click', () => { closeMedia(); document.getElementById('lblMediaProcessing').innerText = ''; });
+            // Speed, loop, picture-in-picture and full screen for the video.
+            const tools = document.getElementById('boxMediaTools');
+            vid.addEventListener('loadedmetadata', () => { tools.style.display = 'flex'; vid.playbackRate = parseFloat(document.getElementById('selVideoSpeed').value); });
+            vid.addEventListener('emptied', () => { if (!vid.getAttribute('src')) tools.style.display = 'none'; });
+            document.getElementById('selVideoSpeed').addEventListener('change', (e) => { vid.playbackRate = parseFloat(e.target.value); });
+            document.getElementById('btnVideoLoop').addEventListener('click', (e) => { vid.loop = !vid.loop; e.currentTarget.classList.toggle('on', vid.loop); });
+            document.getElementById('btnVideoPip').addEventListener('click', async () => {
+                try { if (document.pictureInPictureElement) await document.exitPictureInPicture(); else await vid.requestPictureInPicture(); }
+                catch (e) { alert("Picture in picture is not available here."); }
+            });
+            document.getElementById('btnVideoFullscreen').addEventListener('click', () => {
+                const el = ytBox.style.display === 'block' ? ytBox : vid;
+                (el.requestFullscreen || el.webkitRequestFullscreen || function () {}).call(el);
+            });
             // The volume slider also sets the video's volume.
             document.getElementById('rngVolume').addEventListener('input', (e) => { vid.volume = e.target.value / 100; });
             // Starting the audio player stops the video, so the two never play over each other.
@@ -1123,18 +1304,32 @@
                 return;
             }
             if (st.state === 'finished') {
-                if (currentLoadedTrackPath !== 'trigger_test_tone' && activeTrackIndex + 1 < playlistQueue.length) {
-                    await playTrackIndex(activeTrackIndex + 1);
+                const nx = currentLoadedTrackPath !== 'trigger_test_tone' ? nextIndex(true) : -1;
+                if (nx >= 0) {
+                    await playTrackIndex(nx);
                 } else {
                     isPlayingState = false; setPlayButton();
-                    setPlayerLabel("Finished: " + currentTrackName, 'var(--text-muted)');
+                    setPlayerLabel("Finished (end of the track" + (playlistQueue.length > 1 ? "s" : "") + ")", 'var(--text-muted)');
                 }
                 return;
+            }
+            // Seek bar and times (also while paused).
+            if (st.duration_s > 0) {
+                lastDuration = st.duration_s;
+                const r = document.getElementById('rngSeek');
+                r.disabled = false;
+                if (!seekDragging) {
+                    r.value = Math.min(1000, Math.round(st.position_s / st.duration_s * 1000));
+                    document.getElementById('lblPosition').innerText = fmtTime(Math.min(st.position_s, st.duration_s));
+                }
+                document.getElementById('lblDuration').innerText = fmtTime(st.duration_s);
+            } else if (!seekDragging) {
+                document.getElementById('lblPosition').innerText = fmtTime(st.position_s || 0);
             }
             if (st.state !== 'playing') return;
             const lvl = st.level_db > -100 ? st.level_db.toFixed(0) + " dB" : "silent";
             if (st.level_db > -100) silentSince = 0; else if (!silentSince) silentSince = Date.now();
-            let text = `Playing: ${currentTrackName} · ${fmtTime(st.position_s)} · ${st.mode} · Output: ${st.output_device} · Level: ${lvl}`;
+            let text = `▶ ${st.mode} · Output: ${st.output_device} · Level: ${lvl}`;
             if (silentSince && Date.now() - silentSince > 3000) {
                 text += " (no signal: this part of the file is silent, or the configuration mutes it)";
             }
@@ -1143,12 +1338,15 @@
 
         document.getElementById('btnNextTrack').addEventListener('click', async () => {
             if (playlistQueue.length === 0) return;
-            const nextIdx = (activeTrackIndex + 1) % playlistQueue.length;
-            await playTrackIndex(nextIdx);
+            await playTrackIndex(nextIndex(false));
         });
 
         document.getElementById('btnPrevTrack').addEventListener('click', async () => {
             if (playlistQueue.length === 0) return;
+            // Like other players: back to the start of the track if more than 3 s in.
+            if (isPlayingState && lastDuration > 0 && parseInt(document.getElementById('rngSeek').value) / 1000 * lastDuration > 3) {
+                try { await invokeCmd('seek_playback', { position: 0 }); return; } catch (e) {}
+            }
             const prevIdx = (activeTrackIndex - 1 + playlistQueue.length) % playlistQueue.length;
             await playTrackIndex(prevIdx);
         });

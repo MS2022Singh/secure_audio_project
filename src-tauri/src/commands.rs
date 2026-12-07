@@ -908,6 +908,30 @@ pub fn trigger_hardware_audio_playback(start: bool, _handle: AppHandle, manager:
     }
 }
 
+/// Jump to `position` seconds in the current track (keeps paused/playing as it was).
+#[tauri::command]
+pub fn seek_playback(position: f64, manager: State<'_, Arc<Mutex<PlaybackManager>>>) -> Result<f64, String> {
+    require_access()?;
+    let mgr = manager.inner().lock().unwrap();
+    let path_str = mgr.current_track_path.lock().unwrap().clone();
+    if path_str.is_empty() || path_str == crate::playback::manager::TEST_TONE {
+        return Err("Nothing to seek in.".into());
+    }
+    let was_paused = mgr.is_paused();
+    let dur = mgr.duration_secs();
+    let pos = if dur > 0.0 { position.clamp(0.0, (dur - 0.05).max(0.0)) } else { position.max(0.0) };
+    let engine = system_engine_handles_output();
+    let process = if engine { None } else { effective_config() };
+    let how = match (&process, engine) {
+        (_, true) => "system-wide engine",
+        (Some(_), false) => "in-app processing",
+        (None, false) => "unprocessed: no configuration yet",
+    };
+    mgr.play_file_at(path_str, process, how, pos)?;
+    if was_paused { mgr.set_paused(true); }
+    Ok(pos)
+}
+
 /// Remove this device's activation (licence key, session) and the local licence cache.
 #[tauri::command]
 pub fn reset_client_token() -> Result<String, String> {
@@ -1233,14 +1257,33 @@ pub fn generate_apo_verification_report(config_data: String) -> Result<String, S
 pub fn generate_watermark_audit_report(manager: State<'_, Arc<Mutex<PlaybackManager>>>) -> Result<String, String> {
     require_developer()?;
     let track = current_track(&manager);
-    let detection = if track.is_empty() {
-        "No track loaded: load a processed file in the player to check it for the watermark.".to_string()
+    let detection = if track.is_empty() || track == crate::playback::manager::TEST_TONE {
+        "No track loaded: load a file in the player to check it for the watermark.".to_string()
     } else {
-        match detect_watermark_in_file(&track) {
-            Ok(v) => format!("Checked file: {}\nWatermark detected: {} (score {:.2}, at {:.1} s)",
-                track, v["detected"], v["score"].as_f64().unwrap_or(0.0), v["at_seconds"].as_f64().unwrap_or(0.0)),
-            Err(e) => format!("Checked file: {}\nCould not analyse: {}", track, e),
-        }
+        // 1. The file as it is (a file someone recorded or shared: was it played through Diviora?).
+        // 2. The same file after the current configuration + watermark (what Diviora plays).
+        let as_is = match detect_watermark_in_file(&track) {
+            Ok(v) => format!("As the file is:            watermark {} (score {:.2}, at {:.1} s)",
+                if v["detected"].as_bool() == Some(true) { "FOUND" } else { "not found" }, v["score"].as_f64().unwrap_or(0.0), v["at_seconds"].as_f64().unwrap_or(0.0)),
+            Err(e) => format!("As the file is:            could not analyse: {}", e),
+        };
+        let played = match effective_config() {
+            None => "After Diviora processing:  no configuration to apply.".to_string(),
+            Some(cfg) => match decode_audio_file(&track) {
+                Err(e) => format!("After Diviora processing:  could not analyse: {}", e),
+                Ok((samples, sr, ch)) => {
+                    let src = rodio::buffer::SamplesBuffer::new(ch, sr, samples);
+                    let out: Vec<f32> = crate::playback::processed::ProcessedSource::new(src, &cfg).collect();
+                    let mono: Vec<f32> = out.chunks(ch as usize).map(|f| f.iter().sum::<f32>() / ch as f32).collect();
+                    let (id, freq, interval) = { let wm = watermark_state().lock().unwrap(); (wm.spec.id.clone(), wm.spec.freq, wm.spec.interval_s) };
+                    let d = diviora_dsp::watermark::detect_with_period(&mono, sr, freq, &id, interval);
+                    format!("After Diviora processing:  watermark {} (score {:.2}, at {:.1} s; {:.1} s of audio)",
+                        if d.found { "FOUND" } else { "not found" }, d.score, d.at_seconds, mono.len() as f64 / sr as f64)
+                }
+            },
+        };
+        format!("Checked file: {}\n{}\n{}\n\nThe original file never contains the watermark; Diviora adds it while playing \
+                 (and in Download Processed Audio). A file found here was played or exported through Diviora.", track, as_is, played)
     };
     let desktop_path = desktop_file("DIVIORA_Watermark_Audit_Report.txt");
     let wm = watermark_state().lock().unwrap();
@@ -1437,6 +1480,7 @@ pub fn check_playback_queue_status(manager: State<'_, Arc<Mutex<PlaybackManager>
         "mode": mgr.mode.lock().unwrap().clone(),
         "level_db": level_db,
         "position_s": mgr.position_secs(),
+        "duration_s": mgr.duration_secs(),
     }))
 }
 

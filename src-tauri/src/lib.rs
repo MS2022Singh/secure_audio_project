@@ -178,6 +178,7 @@ pub fn run() {
             commands::explain_apo_profile,
             commands::audio_diagnosis,
             commands::media_processing_status,
+            commands::seek_playback,
             commands::save_window_screenshot,
             commands::create_eqapo_compare_kit,
             commands::compare_with_eqapo,
