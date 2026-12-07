@@ -146,6 +146,9 @@ jobs:
           export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
           npm install
           npx tauri android init --ci
+          # Keep the app between the status bar and the navigation bar (no overlap).
+          act=$(find src-tauri/gen/android/app/src/main -name MainActivity.kt | head -1)
+          echo "activity: $act"; cp .github/android/MainActivity.kt "$act"
           # Package the NDK C++ runtime that oboe (audio output) needs, or the app crashes on start.
           SYS="$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib"
           for pair in arm64-v8a:aarch64-linux-android armeabi-v7a:arm-linux-androideabi x86_64:x86_64-linux-android; do

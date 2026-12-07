@@ -1,5 +1,23 @@
 # Changelog
 
+## Latest test build
+
+- **Phone:**
+  - The player now applies the configuration. Device blocks are no longer skipped.
+  - Lock Config works, with the configuration stored encrypted on the phone.
+  - The app no longer sits under the status bar or the navigation bar.
+  - Windows-only tools are hidden.
+- **Consumers:** processing and watermark status are hidden; a small dot on the cover shows it instead. Download Processed Audio is developer-only.
+- **Security:**
+  - New security alerts for the developer (local and licence server).
+  - The developer session locks after 15 minutes idle.
+  - Track names are escaped, so a file name can no longer inject script.
+- **Watermark:**
+  - Clip-mode detection.
+  - The watermark lines always apply to every output.
+  - The audit report uses the selected track.
+- **UI:** line icons replace the emoji; the playlist remove button stays visible with long names.
+
 ## 0.2.0 (unreleased)
 
 ### System-wide audio (Windows)

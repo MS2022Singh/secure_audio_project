@@ -85,3 +85,19 @@ def test_sessions_always_verify(client):
         key = admin(client, "post", "/api/v3/admin/licenses", json={"days": 30}).json()["license_key"]
         sess = client.post("/api/v3/activate", json={"license_key": key, "device_id": f"DEVICE-LOOP-{i:04d}"}).json()["session"]
         assert client.get("/api/v3/config", headers={"Authorization": f"Bearer {sess}"}).status_code == 200
+
+
+def test_security_events_reach_the_developer_only(client):
+    key = admin(client, "post", "/api/v3/admin/licenses", json={"days": 30}).json()["license_key"]
+    client.post("/api/v3/activate", json={"license_key": key, "device_id": "DEVICE-AAAA-1111"})
+    client.post("/api/v3/activate", json={"license_key": key, "device_id": "DEVICE-BBBB-2222"})
+    client.get("/api/v3/admin/licenses", headers={"Authorization": "Bearer wrong"})
+    r = client.post("/api/v3/security-event", json={"kind": "debugger_detected", "detail": "x", "device_id": "DEVICE-AAAA-1111"})
+    assert r.status_code == 200
+    # Clients cannot forge server-side kinds or unknown kinds.
+    assert client.post("/api/v3/security-event", json={"kind": "admin_token_rejected", "device_id": "DEVICE-AAAA-1111"}).status_code == 400
+    assert client.post("/api/v3/security-event", json={"kind": "anything", "device_id": "DEVICE-AAAA-1111"}).status_code == 400
+    assert client.get("/api/v3/admin/security-events").status_code == 401
+    kinds = [e["kind"] for e in admin(client, "get", "/api/v3/admin/security-events").json()["events"]]
+    assert {"licence_other_device", "admin_token_rejected", "debugger_detected"} <= set(kinds)
+    assert all("DEVICE-" not in e["device"] for e in admin(client, "get", "/api/v3/admin/security-events").json()["events"])

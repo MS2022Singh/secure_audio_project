@@ -10,6 +10,8 @@
 //! * Device ID = SHA-256 of the Windows MachineGuid (stable across user accounts and
 //!   reboots, changes on a Windows reinstall), not the computer/user name.
 
+pub mod alerts;
+
 use sha2::Sha256;
 use std::fs;
 use std::path::PathBuf;
@@ -193,6 +195,7 @@ impl SecurityManager {
             if a.failures >= MAX_FAILURES || disk.failures >= MAX_FAILURES {
                 a.failures = 0;
                 a.locked_until = Some(Instant::now() + LOCKOUT);
+                alerts::LOCKOUT_STARTED.store(true, std::sync::atomic::Ordering::Relaxed);
                 disk.failures = 0;
                 disk.locked_until_unix = unix_now() + LOCKOUT.as_secs();
             }

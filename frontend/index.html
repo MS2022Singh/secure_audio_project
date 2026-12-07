@@ -53,6 +53,8 @@
         .playlist-content { margin-top: 10px; max-height: 360px; overflow-y: auto; }
         .playlist-content.collapsed { display: none; }
         .playlist-item { padding: 9px 10px; font-size: 12.5px; cursor: pointer; border-radius: 8px; transition: background .15s; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text-muted); display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+        .playlist-item .pl-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .playlist-item .pl-del { flex-shrink: 0; color: var(--error-red); font-weight: bold; padding: 0 6px; }
         .playlist-item:hover { background: rgba(255,255,255,0.05); color: #fff; }
         .playlist-item.active { color: var(--primary-green); font-weight: 700; background: var(--green-soft); }
 
@@ -114,6 +116,13 @@
         .now-row { display: flex; align-items: center; gap: 18px; margin-bottom: 18px; }
         .now-art { width: 72px; height: 72px; border-radius: 14px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; font-size: 30px;
                    background: conic-gradient(from 210deg, #1db954, #7c4dff, #1db954); box-shadow: 0 10px 26px rgba(29,185,84,0.25); }
+        /* Shown only after the developer password: never to consumers. */
+        body:not(.dev) .dev-only { display: none !important; }
+        /* Windows audio engine tools: not on phones. */
+        body.mobile .win-only { display: none !important; }
+        /* Subtle status: a small dot on the cover, no text. */
+        .now-art { position: relative; }
+        .now-art.sig::after { content: ""; position: absolute; right: 5px; bottom: 5px; width: 7px; height: 7px; border-radius: 50%; background: var(--primary-green); box-shadow: 0 0 6px var(--primary-green); }
         .now-art.playing { animation: artpulse 2.4s ease-in-out infinite; }
         @keyframes artpulse { 0%,100% { box-shadow: 0 10px 26px rgba(29,185,84,0.25); } 50% { box-shadow: 0 10px 40px rgba(29,185,84,0.55); } }
         .now-title { font-size: 19px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -234,7 +243,7 @@
                     </div>
                     <div class="player-foot">
                         <span class="volume-box" title="Volume"><button class="icon-btn" id="btnMute" title="Mute" style="width:36px;height:36px;">🔊</button><input type="range" id="rngVolume" min="0" max="100" value="100" aria-label="Volume" /> <span id="lblVolume">100%</span></span>
-                        <button class="btn-outline-green" id="btnExportProcessedTrack" style="margin-left: auto;">📥 Download Processed Audio</button>
+                        <button class="btn-outline-green dev-only" id="btnExportProcessedTrack" style="margin-left: auto;">📥 Download Processed Audio</button>
                     </div>
                     <div class="drop-box" id="dropZoneMedia" style="margin-top: 16px;">
                         📁 Drag & Drop Local Audio Files or Folders Here to Play
@@ -259,7 +268,7 @@
                         <button class="icon-btn" id="btnVideoPip" title="Picture in picture">🗗</button>
                         <button class="icon-btn" id="btnVideoFullscreen" title="Full screen">⛶</button>
                     </div>
-                    <video id="vidPlayer" controls playsinline style="display: none; width: 100%; max-height: 460px; margin-top: 12px; background: #000; border-radius: 8px;"></video>
+                    <video id="vidPlayer" controls controlsList="nodownload" oncontextmenu="return false" playsinline style="display: none; width: 100%; max-height: 460px; margin-top: 12px; background: #000; border-radius: 8px;"></video>
                     <div id="boxYouTube" style="display: none; position: relative; width: 100%; padding-top: 56.25%; margin-top: 12px;">
                         <iframe id="ytFrame" title="YouTube player" style="position: absolute; inset: 0; width: 100%; height: 100%; border: 0; border-radius: 8px;"
                             allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"
@@ -318,6 +327,7 @@
                     <h2 style="margin: 0; font-size: 22px;">System Processing Core & Real-Time Inspection</h2>
                 </div>
                 </div>
+                <div id="boxSecurityBanner" style="display:none; margin: 0 0 14px 0; padding: 12px 14px; border-radius: 10px; border: 1px solid var(--error-red); background: #1a0f12; color: #ffb3bd; font-size: 13px; cursor: pointer;"></div>
                 <nav class="section-nav">
                     <a href="#secEngine">⚙️ Engine</a><a href="#secAnalysis">🎛️ Device &amp; analysis</a><a href="#secWatermark">🌊 Watermark</a><a href="#secUsers">📡 Users</a><a href="#secSecurity">🔐 Security</a><a href="#secTest">🎚️ Test signal</a>
                 </nav>
@@ -363,20 +373,20 @@
                     </div>
                     <pre id="boxApoWarnings" style="white-space: pre-wrap; word-break: break-word; max-height: 260px; overflow-y: auto; background: #1a0f12; border: 1px solid var(--error-red); color: #ffb3bd; border-radius: 6px; padding: 10px 12px; font-size: 12px; margin: 0 0 14px 0; user-select: text;"></pre>
                     </div>
-                    <div id="boxDllTelemetry" class="telemetry-bar">
+                    <div id="boxDllTelemetry" class="telemetry-bar win-only">
                         • AUDIODG HOOK STATUS: checking…
                     </div>
 
                     <div style="display: flex; flex-wrap: wrap; gap: 12px; margin-top: 18px;">
-                        <button class="btn-outline-green" id="btnVerifySystemAudio">🔍 Verify System Audio</button>
-                        <button class="btn-outline-green" id="btnAudioDiagnosis">🩺 Audio Diagnosis</button>
-                        <button class="btn-outline-green" id="btnExportPs1Script">🛠️ Repair Engine</button>
+                        <button class="btn-outline-green win-only" id="btnVerifySystemAudio">🔍 Verify System Audio</button>
+                        <button class="btn-outline-green win-only" id="btnAudioDiagnosis">🩺 Audio Diagnosis</button>
+                        <button class="btn-outline-green win-only" id="btnExportPs1Script">🛠️ Repair Engine</button>
                     </div>
                     <details style="margin-top: 14px;">
                         <summary style="cursor: pointer; font-size: 13px; color: var(--text-muted);">More tools</summary>
                         <div style="display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px;">
                             <button class="btn-outline-green" id="btnExplainConfig">🧭 Explain Configuration (no values)</button>
-                            <button class="btn-outline-green" id="btnCompareKit" title="First press: creates the test files. After running them with Equalizer APO: compares.">🧪 Compare with Eq. APO</button>
+                            <button class="btn-outline-green win-only" id="btnCompareKit" title="First press: creates the test files. After running them with Equalizer APO: compares.">🧪 Compare with Eq. APO</button>
                         </div>
                     </details>
                 </div>
@@ -545,6 +555,14 @@
                 </div>
 
                 <div class="section-title" id="secSecurity"><span class="num">05</span> Security</div>
+                <div class="card" id="cardSecurityAlerts">
+                    <div style="display:flex; align-items:center; gap:10px; margin-bottom: 10px;">
+                        <h3 style="margin: 0; flex: 1;">🛡️ Security Alerts</h3>
+                        <button class="btn-dark" id="btnRefreshAlerts" style="padding: 6px 12px; font-size: 12px;">Refresh</button>
+                    </div>
+                    <p style="font-size: 12.5px; color: var(--text-muted); margin: 0 0 10px 0; line-height: 1.5;">Wrong-password lockouts, debuggers, altered locked configurations, a licence tried on a second device, wrong developer tokens. Only the kind of event and the time are recorded (devices as a short code): never configuration data or passwords.</p>
+                    <div id="boxSecurityAlerts" style="font-size: 12.5px; max-height: 260px; overflow-y: auto;"></div>
+                </div>
                 <div class="card">
                     <h3 style="margin: 0 0 12px 0;">🔐 Developer Password</h3>
                     <p style="font-size: 12.5px; color: var(--text-muted); margin: 0 0 12px 0; line-height: 1.5;">Change the password <b>on this device</b>: it works immediately here and the old one stops working here. To use the new password on your other devices too, change it there the same way (enter your current password there). Users cannot create a developer password: the change only works with the real current password or recovery key.</p>
@@ -595,7 +613,7 @@
     <div class="modal-overlay" id="modalExplainOverlay">
         <div class="modal-card" style="width: min(1100px, calc(100vw - 32px)); max-height: 88vh; overflow-y: auto; box-sizing: border-box;">
             <div style="display:flex; align-items:center; gap: 12px; flex-wrap: wrap; margin-bottom: 6px;">
-                <h3 style="margin:0; flex:1;">🧭 How Equalizer APO 1.4 processes this configuration</h3>
+                <h3 id="lblReportTitle" style="margin:0; flex:1;">🧭 How Equalizer APO 1.4 processes this configuration</h3>
                 <button class="btn-dark" id="btnCopyExplain">📋 Copy text</button>
                 <button class="btn-dark" id="btnSaveExplain">Save report (HTML)</button>
                 <button class="btn-dark" id="btnCloseExplain">Close</button>
@@ -639,6 +657,8 @@
         let activeApoFileName = "Diviora Psychoacoustic Matrix.txt";
         let currentLoadedTrackPath = "";
         let playlistQueue = [];
+        // File names and other outside text are escaped before they go into the page.
+        function htmlEsc(t) { return String(t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
         let activeTrackIndex = 0;
 
         // Access: the player needs an activated device (or the unlocked developer).
@@ -657,9 +677,9 @@
             document.getElementById('lblLicenceBadge').innerText = licenceInfo.activated
                 ? (licenceInfo.offline ? 'Active · test mode' : 'Active') : (isMasterAuthenticated ? 'Developer' : 'Not activated');
             if (licenceInfo.activated) {
-                sum.innerHTML = `Licence <b>${licenceInfo.licence_key}</b> is active on this device` +
+                sum.innerHTML = `Licence <b>${htmlEsc(licenceInfo.licence_key)}</b> is active on this device` +
                     (licenceInfo.expires ? ` until <b>${licenceInfo.expires}</b>` : '') + '.' +
-                    (licenceInfo.offline ? '<br>Test mode: no licence server is configured, so the key was not checked online.' : '<br>Sound profile updates from the developer are applied automatically.');
+                    (licenceInfo.offline ? '<br>Test mode: no licence server is configured, so the key was not checked online.' : '<br>Updates are applied automatically.');
             } else if (isMasterAuthenticated) {
                 sum.innerHTML = 'Developer access (this device is not activated with a consumer licence).';
             }
@@ -741,18 +761,30 @@
                 const devs = await invokeCmd('detect_audio_hardware_devices');
                 const sel = document.getElementById('selDetectedDevices');
                 if (devs && devs.length) {
-                    sel.innerHTML = devs.map(d => `<option value="${d}">${d}</option>`).join('');
+                    sel.innerHTML = devs.map(d => `<option value="${htmlEsc(d)}">${htmlEsc(d)}</option>`).join('');
                 } else {
                     sel.innerHTML = `<option>Default Windows Audio Interface</option>`;
                 }
             } catch (e) {}
         });
 
+        // Developer session locks itself after 15 minutes without keyboard, mouse or touch input.
+        let devLastInput = Date.now();
+        ['pointerdown', 'keydown', 'wheel', 'touchstart'].forEach(ev => window.addEventListener(ev, () => { devLastInput = Date.now(); }, { passive: true }));
+        setInterval(() => {
+            if (isMasterAuthenticated && Date.now() - devLastInput > 15 * 60 * 1000) {
+                document.getElementById('txtMasterPassword').value = '';
+                if (isDevPanelRevealed) toggleDeveloperAccess();
+                else { isMasterAuthenticated = false; document.body.classList.remove('dev'); invokeCmd('lock_developer_session').catch(() => {}); }
+            }
+        }, 30000);
+
         // Hidden developer access: Ctrl + Shift + D, or tap the DIVIORA logo 7 times (phones).
         function toggleDeveloperAccess() {
             isDevPanelRevealed = !isDevPanelRevealed;
             if (!isDevPanelRevealed && isMasterAuthenticated) {
                 isMasterAuthenticated = false;
+                document.body.classList.remove('dev');
                 invokeCmd('lock_developer_session').catch(() => {});
             }
             document.getElementById('menuDeveloper').style.display = isDevPanelRevealed ? 'flex' : 'none';
@@ -896,12 +928,14 @@
                 const ok = await invokeCmd('verify_master_password', { password: pass });
                 if (ok) {
                     isMasterAuthenticated = true;
+                    document.body.classList.add('dev');
                     document.getElementById('lblMasterAuthError').innerText = "";
                     refreshElevationHint();
                     updateDynamicEstimatedProperties();
                     refreshConfigState();
                     refreshPublishStatus(true);
                     refreshLicenceState('developer');
+                    loadSecurityAlerts();
                 } else {
                     document.getElementById('lblMasterAuthError').innerText = "Invalid Access Token";
                 }
@@ -909,6 +943,47 @@
                 document.getElementById('lblMasterAuthError').innerText = err;
             }
         });
+
+        // Security alerts (developer only): newest first; a banner for ones not seen yet.
+        const ALERT_NAMES = {
+            dev_password_lockout: 'Developer password: too many wrong attempts',
+            debugger_detected: 'Debugger attached to Diviora',
+            locked_config_tampered: 'Locked configuration altered',
+            developer_files_tampered: 'Developer files altered',
+            licence_other_device: 'Licence tried on a second device',
+            admin_token_rejected: 'Wrong developer token used on the licence server',
+            invite_reused: 'Used invite token tried again',
+            unknown_licence: 'Unknown licence key tried',
+        };
+        async function loadSecurityAlerts() {
+            const box = document.getElementById('boxSecurityAlerts');
+            try {
+                const r = await invokeCmd('security_alerts');
+                const all = [
+                    ...r.local.map(e => ({ at: e.at, kind: e.kind, where: 'this device' })),
+                    ...r.server.map(e => ({ at: e.at, kind: e.kind, where: 'device ' + e.device + (e.license_key ? ' · ' + e.license_key : '') })),
+                ].sort((a, b) => b.at - a.at);
+                let seen = 0; try { seen = Number(localStorage.getItem('divioraAlertsSeen') || 0); } catch (e) {}
+                const fresh = all.filter(e => e.at > seen);
+                box.innerHTML = (all.length ? all.slice(0, 100).map(e =>
+                    `<div style="padding:6px 0;border-bottom:1px solid var(--border-color);${e.at > seen ? 'color:#ffb3bd;' : ''}">` +
+                    `${e.at > seen ? '● ' : ''}<b>${esc(ALERT_NAMES[e.kind] || e.kind)}</b> · ${esc(new Date(e.at * 1000).toLocaleString())} · ${esc(e.where)}</div>`).join('')
+                    : '<div style="color:var(--text-muted);">No security alerts.</div>') +
+                    (r.note ? `<div style="color:var(--text-muted);margin-top:8px;">${esc(r.note)}</div>` : '');
+                const banner = document.getElementById('boxSecurityBanner');
+                if (fresh.length) {
+                    banner.innerText = `⚠ ${fresh.length} new security alert${fresh.length > 1 ? 's' : ''}: ${ALERT_NAMES[fresh[0].kind] || fresh[0].kind}${fresh.length > 1 ? ' and more' : ''}. Tap to view.`;
+                    banner.style.display = 'block';
+                } else banner.style.display = 'none';
+                banner.onclick = () => {
+                    document.getElementById('secSecurity').scrollIntoView({ behavior: 'smooth' });
+                    try { localStorage.setItem('divioraAlertsSeen', String(all.length ? all[0].at : 0)); } catch (e) {}
+                    banner.style.display = 'none';
+                };
+            } catch (err) { box.innerText = String(err); }
+        }
+        document.getElementById('btnRefreshAlerts').addEventListener('click', loadSecurityAlerts);
+        setInterval(() => { if (isMasterAuthenticated) loadSecurityAlerts(); }, 120000);
 
         // Reset Password
         document.getElementById('btnExecuteResetPass').addEventListener('click', async () => {
@@ -1004,8 +1079,8 @@
             }
             box.innerHTML = playlistQueue.map((item, idx) => `
                 <div class="playlist-item ${idx === activeTrackIndex ? 'active' : ''}" onclick="playTrackIndex(${idx})">
-                    <span>🎵 ${item.name}</span>
-                    <span onclick="removeTrackFromQueue(event, ${idx})" style="color: var(--error-red); font-weight: bold; margin-left: 8px;">✕</span>
+                    <span class="pl-name" title="${htmlEsc(item.name)}">🎵 ${htmlEsc(item.name)}</span>
+                    <span class="pl-del" onclick="removeTrackFromQueue(event, ${idx})" title="Remove">✕</span>
                 </div>
             `).join('');
         }
@@ -1058,6 +1133,25 @@
             if (activeTrackIndex + 1 < n) return activeTrackIndex + 1;
             return (!auto || repeatMode === 'all') ? 0 : -1;
         }
+        // Line icons (the colour follows the button), so they look the same on every system:
+        // Windows renders some emoji as empty boxes.
+        const svgI = (p) => `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${p}</svg>`;
+        const ICONS = {
+            shuffle: svgI('<path d="M16 3h5v5"/><path d="M4 20 21 3"/><path d="M21 16v5h-5"/><path d="M15 15l6 6"/><path d="M4 4l5 5"/>'),
+            repeat: svgI('<path d="M17 1l4 4-4 4"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><path d="M7 23l-4-4 4-4"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/>'),
+            repeatOne: svgI('<path d="M17 1l4 4-4 4"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><path d="M7 23l-4-4 4-4"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/><path d="M11 10h1v4"/>'),
+            vol: svgI('<path d="M11 5 6 9H2v6h4l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5a10 10 0 0 1 0 14"/>'),
+            volLow: svgI('<path d="M11 5 6 9H2v6h4l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/>'),
+            mute: svgI('<path d="M11 5 6 9H2v6h4l5 4V5z"/><path d="M23 9l-6 6"/><path d="M17 9l6 6"/>'),
+            pip: svgI('<rect x="2" y="4" width="20" height="16" rx="2"/><rect x="12" y="12" width="8" height="6" rx="1"/>'),
+            full: svgI('<path d="M8 3H3v5"/><path d="M16 3h5v5"/><path d="M8 21H3v-5"/><path d="M16 21h5v-5"/>'),
+        };
+        document.getElementById('btnShuffle').innerHTML = ICONS.shuffle;
+        document.getElementById('btnRepeat').innerHTML = ICONS.repeat;
+        document.getElementById('btnMute').innerHTML = ICONS.vol;
+        document.getElementById('btnVideoLoop').innerHTML = ICONS.repeat;
+        document.getElementById('btnVideoPip').innerHTML = ICONS.pip;
+        document.getElementById('btnVideoFullscreen').innerHTML = ICONS.full;
         document.getElementById('btnShuffle').addEventListener('click', (e) => {
             shuffleOn = !shuffleOn;
             e.currentTarget.classList.toggle('on', shuffleOn);
@@ -1067,7 +1161,7 @@
             repeatMode = repeatMode === 'off' ? 'all' : repeatMode === 'all' ? 'one' : 'off';
             const b = e.currentTarget;
             b.classList.toggle('on', repeatMode !== 'off');
-            b.innerText = repeatMode === 'one' ? '🔂' : '🔁';
+            b.innerHTML = repeatMode === 'one' ? ICONS.repeatOne : ICONS.repeat;
             b.title = "Repeat: " + (repeatMode === 'all' ? "all tracks" : repeatMode === 'one' ? "this track" : "off");
         });
         document.getElementById('btnMute').addEventListener('click', () => {
@@ -1078,7 +1172,7 @@
         });
         document.getElementById('rngVolume').addEventListener('input', (e) => {
             const v = parseInt(e.target.value);
-            document.getElementById('btnMute').innerText = v === 0 ? '🔇' : v < 50 ? '🔉' : '🔊';
+            document.getElementById('btnMute').innerHTML = v === 0 ? ICONS.mute : v < 50 ? ICONS.volLow : ICONS.vol;
         });
         (function () {
             const r = document.getElementById('rngSeek');
@@ -1206,7 +1300,7 @@
             const yt = document.getElementById('ytFrame');
             let blobUrl = null;
             async function showProcessing() {
-                try { const st = await invokeCmd('media_processing_status'); document.getElementById('lblMediaProcessing').innerText = st.text;
+                try { const st = await invokeCmd('media_processing_status'); document.getElementById('lblMediaProcessing').innerText = st.text || (st.processed ? '●' : '');
                       document.getElementById('lblMediaProcessing').style.color = st.processed ? 'var(--primary-green)' : 'var(--text-muted)'; } catch (e) {}
             }
             async function stopAudioPlayer() {
@@ -1329,9 +1423,12 @@
             if (st.state !== 'playing') return;
             const lvl = st.level_db > -100 ? st.level_db.toFixed(0) + " dB" : "silent";
             if (st.level_db > -100) silentSince = 0; else if (!silentSince) silentSince = Date.now();
-            let text = `▶ ${st.mode} · Output: ${st.output_device} · Level: ${lvl}`;
+            document.getElementById('boxNowArt').classList.toggle('sig', !!st.active_profile);
+            let text = isMasterAuthenticated && st.mode
+                ? `▶ ${st.mode} · Output: ${st.output_device} · Level: ${lvl}`
+                : `▶ Playing · ${st.output_device}`;
             if (silentSince && Date.now() - silentSince > 3000) {
-                text += " (no signal: this part of the file is silent, or the configuration mutes it)";
+                text += (isMasterAuthenticated ? " (no signal: this part of the file is silent, or the configuration mutes it)" : " (silent part)");
             }
             setPlayerLabel(text);
         }, 500);
@@ -1576,7 +1673,10 @@
             activeApoFileName = main.name + (files.length > 1 ? ` + ${files.length - 1} file(s)` : "");
             let msg;
             try { msg = await invokeCmd('upload_apo_profile', { profileData: activeApoProfilePayload, isEnabled: true }); }
-            catch (err) { alert("Upload failed: " + err); e.target.value = ""; return; }
+            catch (err) { alert("Upload failed: " + err); activeApoProfilePayload = ""; e.target.value = ""; return; }
+            // The configuration now lives only in the backend: drop the page's copy.
+            activeApoProfilePayload = "LOADED"; payload = "";
+            for (const k in contents) delete contents[k];
             e.target.value = "";
             setTimeout(updateDynamicEstimatedProperties, 300);
             const nl = msg.indexOf('\n');
@@ -1658,6 +1758,10 @@
         }
         let lastExplainHtml = "";
         let lastReportTitle = "How Equalizer APO 1.4 processes this configuration";
+        function openReportModal() {
+            document.getElementById('lblReportTitle').innerText = lastReportTitle;
+            document.getElementById('modalExplainOverlay').style.display = 'flex';
+        }
         function compareHtml(x) {
             const vc = { same: ['#1db954', 'Diviora sounds the same as Equalizer APO 1.4.2'], close: ['#e0a526', 'Diviora is very close to Equalizer APO 1.4.2 (under 0.5 dB anywhere)'], different: ['#e91429', 'Diviora sounds DIFFERENT from Equalizer APO 1.4.2'] }[x.verdict];
             const f1 = (v) => (v >= 0 ? '+' : '') + v.toFixed(1);
@@ -1677,7 +1781,7 @@
                 lastExplainHtml = compareHtml(x);
                 lastReportTitle = "Diviora compared with Equalizer APO 1.4.2";
                 document.getElementById('boxExplain').innerHTML = lastExplainHtml;
-                document.getElementById('modalExplainOverlay').style.display = 'flex';
+                openReportModal();
                 return;
             } catch (err) {
                 if (!String(err).includes('NO_KIT')) { alert("Cannot compare yet: " + err); return; }
@@ -1693,7 +1797,7 @@
                 lastExplainHtml = explainHtml(x);
                 lastReportTitle = "How Equalizer APO 1.4 processes this configuration";
                 document.getElementById('boxExplain').innerHTML = lastExplainHtml;
-                document.getElementById('modalExplainOverlay').style.display = 'flex';
+                openReportModal();
             } catch (err) { alert("Cannot explain: " + err); }
         });
         document.getElementById('btnCloseExplain').addEventListener('click', () => { document.getElementById('modalExplainOverlay').style.display = 'none'; });
@@ -1720,7 +1824,7 @@
                 lastExplainHtml = `<pre style="white-space:pre-wrap;font-size:12px;line-height:1.45;">${esc(t)}</pre>`;
                 lastReportTitle = "Diviora audio diagnosis";
                 document.getElementById('boxExplain').innerHTML = lastExplainHtml + '<div style="font-size:12px;color:#a7a7a7;margin-top:8px;">Also saved on the Desktop as Diviora_Audio_Diagnosis.txt. Press "Copy text" and paste it to the developer support chat.</div>';
-                document.getElementById('modalExplainOverlay').style.display = 'flex';
+                openReportModal();
             } catch (err) { alert("Diagnosis failed: " + err); }
         });
         document.getElementById('btnScreenshot').addEventListener('click', async () => {
@@ -1866,7 +1970,8 @@
 
         document.getElementById('btnDownloadWmReport').addEventListener('click', async () => {
             try {
-                const path = await invokeCmd('generate_watermark_audit_report');
+                const sel = (currentLoadedTrackPath && currentLoadedTrackPath !== 'trigger_test_tone') ? currentLoadedTrackPath : (playlistQueue[0] && playlistQueue[0].path) || '';
+                const path = await invokeCmd('generate_watermark_audit_report', { path: sel });
                 alert("Watermark report saved:\n" + path);
             } catch (err) { alert("Report failed: " + err); }
         });

@@ -216,6 +216,80 @@ pub struct Detection {
     pub at_seconds: f64,
 }
 
+/// Look for the watermark described by `spec` (tone or uploaded clip) in mono `samples`.
+pub fn detect_spec(samples: &[f32], sample_rate: u32, spec: &WatermarkSpec) -> Detection {
+    match &spec.clip {
+        Some(c) if !c.is_empty() => detect_clip(samples, sample_rate, spec),
+        _ => detect_with_period(samples, sample_rate, spec.freq, &spec.id, spec.interval_s),
+    }
+}
+
+/// Clip mode: whitened matched filter against the exact watermark sequence (the keyed, looped
+/// clip that `Watermarker` mixes in). The sequence repeats every lcm(interval, clip length), so
+/// correlating over one such cycle finds it wherever the recording starts, and every burst in
+/// the recording adds up coherently. Score = peak in noise standard deviations / 11.4, so the
+/// usual threshold (0.7) is a peak 8 standard deviations above chance.
+pub fn detect_clip(samples: &[f32], sample_rate: u32, spec: &WatermarkSpec) -> Detection {
+    use realfft::num_complex::Complex;
+    use realfft::RealFftPlanner;
+    let none = Detection { score: 0.0, found: false, at_seconds: 0.0 };
+    let sr = sample_rate.max(1) as usize;
+    let reference_spec = WatermarkSpec { amp: 1.0, gate_on_signal: false, start_s: 0.0, end_s: 0.0, ..spec.clone() };
+    let mut wm = Watermarker::new(&reference_spec, sample_rate);
+    let l = wm.clip.len();
+    if l < 64 || wm.clip.iter().all(|x| *x == 0.0) {
+        return none;
+    }
+    let x = &samples[..samples.len().min(sr * 90)];
+    if x.len() < (wm.burst_len as usize).min(l) {
+        return none;
+    }
+    let period = if wm.period > 0 { wm.period as usize } else { wm.burst_len as usize };
+    let gcd = |mut a: usize, mut b: usize| { while b != 0 { let t = a % b; a = b; b = t; } a };
+    let cycle = (period / gcd(period, l)).saturating_mul(l).min(sr * 120).max(1);
+    let r: Vec<f32> = (0..x.len() + cycle).map(|_| { let mut f = [0.0f32]; wm.process_frame(&mut f); f[0] }).collect();
+
+    let n = (r.len() + x.len()).next_power_of_two();
+    let mut planner = RealFftPlanner::<f64>::new();
+    let fwd = planner.plan_fft_forward(n);
+    let inv = planner.plan_fft_inverse(n);
+    let spectrum = |v: &[f32]| {
+        let mut buf: Vec<f64> = v.iter().map(|s| *s as f64).collect();
+        buf.resize(n, 0.0);
+        let mut out = fwd.make_output_vec();
+        fwd.process(&mut buf, &mut out).ok();
+        out
+    };
+    let xs = spectrum(x);
+    let rs = spectrum(&r);
+    // Noise power estimate: the recording's power spectrum smoothed over neighbouring bins.
+    let p: Vec<f64> = xs.iter().map(|c| c.norm_sqr()).collect();
+    let half = 32usize;
+    let mut pre = vec![0.0f64; p.len() + 1];
+    for (i, v) in p.iter().enumerate() { pre[i + 1] = pre[i] + v; }
+    let floor = p.iter().sum::<f64>() / p.len() as f64 * 1e-9 + 1e-30;
+    // corr[lag] = sum_n x[n] * r[n + lag]
+    let mut g: Vec<Complex<f64>> = (0..xs.len()).map(|k| {
+        let (a, b) = (k.saturating_sub(half), (k + half + 1).min(p.len()));
+        let psd = (pre[b] - pre[a]) / (b - a) as f64 + floor;
+        rs[k] * xs[k].conj() / psd
+    }).collect();
+    g[0] = Complex::new(0.0, 0.0);
+    if let Some(last) = g.last_mut() { last.im = 0.0; }
+    let mut corr = inv.make_output_vec();
+    inv.process(&mut g, &mut corr).ok();
+    let c = &corr[..cycle];
+    let m = c.iter().sum::<f64>() / c.len() as f64;
+    let sd = (c.iter().map(|y| (y - m).powi(2)).sum::<f64>() / c.len() as f64).sqrt();
+    if sd <= 0.0 {
+        return none;
+    }
+    let (z, at) = c.iter().enumerate().fold((0.0, 0), |b, (i, y)| { let z = (y - m) / sd; if z > b.0 { (z, i) } else { b } });
+    if std::env::var("DIVIORA_CLIP_DEBUG").is_ok() { eprintln!("clip z {:.2}", z); }
+    let score = (z / 11.4).min(1.0);
+    Detection { score, found: score > DETECT_THRESHOLD, at_seconds: at as f64 / sr as f64 }
+}
+
 /// Look for the tone-mode watermark of `id` at `freq` in mono `samples`.
 pub fn detect(samples: &[f32], sample_rate: u32, freq: f64, id: &str) -> Detection {
     detect_with_period(samples, sample_rate, freq, id, 0.0)
@@ -374,6 +448,35 @@ mod tests {
             if i % 1440 == 0 { env = 0.2 + 1.6 * rnd(); }
             tonal[i] + (0.01 * env * (rnd() * 2.0 - 1.0)) as f32
         }).collect()
+    }
+
+    fn clip_signal(sr: usize) -> Vec<f32> {
+        // A 2 s "spectral" clip: a few chirps and noise, normalised to full scale.
+        let mut x = 7u64;
+        let mut rnd = move || { x ^= x << 13; x ^= x >> 7; x ^= x << 17; (x >> 11) as f64 / (1u64 << 53) as f64 };
+        (0..sr * 2).map(|i| {
+            let t = i as f64 / sr as f64;
+            (0.5 * (2.0 * PI * (3000.0 + 4000.0 * t) * t).sin() + 0.5 * (rnd() * 2.0 - 1.0)) as f32
+        }).collect()
+    }
+
+    #[test]
+    fn clip_watermark_detected_in_busy_music_and_not_in_clean() {
+        let sr = 48000;
+        let clip = clip_signal(sr);
+        for (interval, seed) in [(0.0, 3u64), (10.0, 4u64)] {
+            let input = busy_programme(sr * 25, sr as f64, seed);
+            let spec = WatermarkSpec { clip: Some(clip.clone()), clip_rate: sr as u32, amp: 0.0004, interval_s: interval, ..Default::default() };
+            let mut wm = Watermarker::new(&spec, sr as u32);
+            let marked: Vec<f32> = input.iter().map(|s| { let mut f = [*s]; wm.process_frame(&mut f); f[0] }).collect();
+            let d = detect_spec(&marked, sr as u32, &spec);
+            assert!(d.found, "interval {}: marked score {}", interval, d.score);
+            // A recording that starts in the middle of the stream.
+            let late = detect_spec(&marked[sr * 7 + 1234..], sr as u32, &spec);
+            assert!(late.found, "interval {}: late-start score {}", interval, late.score);
+            let u = detect_spec(&input, sr as u32, &spec);
+            assert!(!u.found, "interval {}: unmarked score {}", interval, u.score);
+        }
     }
 
     #[test]

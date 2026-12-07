@@ -177,6 +177,25 @@ pub fn admin_withdraw_config(url: &str, admin_token: &str) -> Result<(), String>
     Ok(())
 }
 
+/// Tell the developer's licence server about a security event on this device (metadata only:
+/// kind and a short fixed description; never configuration data, passwords or tokens).
+pub fn report_security_event(url: &str, kind: &str, detail: &str, device_id: &str, license_key: &str) -> Result<(), String> {
+    let url = secure(url)?;
+    agent().post(&format!("{}/api/v3/security-event", url))
+        .send_json(serde_json::json!({ "kind": kind, "detail": detail, "device_id": device_id,
+            "license_key": if license_key.is_empty() { None } else { Some(license_key) } }))
+        .map_err(err)?;
+    Ok(())
+}
+
+/// Developer: security events recorded by the licence server, newest first.
+pub fn admin_security_events(url: &str, admin_token: &str) -> Result<serde_json::Value, String> {
+    let url = secure(url)?;
+    agent().get(&format!("{}/api/v3/admin/security-events", url))
+        .set("Authorization", &format!("Bearer {}", admin_token))
+        .call().map_err(err)?.into_json().map_err(|e| e.to_string())
+}
+
 /// Fetch a JSON document (e.g. the app's update manifest). Follows redirects.
 pub fn get_json(url: &str) -> Result<serde_json::Value, String> {
     agent().get(url).call().map_err(err)?.into_json().map_err(|e| e.to_string())

@@ -255,6 +255,13 @@ impl EqApoConfig {
     }
 
     /// Stages that apply regardless of device (used when no device name is known).
+    /// Outputs without a Windows device name (the phone player): everything not device-specific
+    /// plus the first `Device:` block of the configuration, so a configuration written for the
+    /// developer's speakers still shapes the sound instead of being skipped entirely.
+    pub fn stages_for_portable(&self) -> Vec<Stage> {
+        let first = self.stages.iter().find_map(|(d, _)| match d { DeviceSel::Matching(_) => Some(d.clone()), _ => None });
+        self.stages.iter().filter(|(d, _)| *d == DeviceSel::All || Some(d) == first.as_ref()).map(|(_, s)| s.clone()).collect()
+    }
     pub fn stages_for_all_devices(&self) -> Vec<Stage> {
         self.stages
             .iter()
@@ -1169,6 +1176,17 @@ fn parse_copy(args: &str, chans: &mut ChanMap) -> Result<(Vec<(usize, Vec<(usize
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn phone_uses_first_device_block_and_watermark() {
+        let text = "Preamp: -3 dB\nDevice: Realtek(R) Audio Speakers\nFilter: ON PK Fc 1000 Hz Gain 6 dB Q 1\n\
+                    Device: Headphones XYZ\nFilter: ON PK Fc 2000 Hz Gain 6 dB Q 1\nDevice: all\n\
+                    DivioraWatermark: Id a Freq 16000 Amp 0.001 Start 0 End 0 Interval 0 Auto 1\n";
+        let cfg = super::parse(text, None);
+        // Preamp + first device's filter + watermark; the phone name matches no Device: line.
+        assert_eq!(cfg.stages_for_portable().len(), 3);
+        assert_eq!(cfg.stages_for_device("phone audio output (speaker / headphones)").len(), 2);
+    }
+
     use super::*;
 
     #[test]

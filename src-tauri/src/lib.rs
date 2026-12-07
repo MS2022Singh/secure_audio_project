@@ -111,6 +111,7 @@ pub fn run() {
                 diviora_client::state::set_base_dir(dir);
             }
             commands::start_background_config_sync();
+            security::alerts::start_monitor();
             // Phones: remove the previous update's installer file (no clutter left behind).
             #[cfg(mobile)]
             if let Ok(cache) = app.path().app_cache_dir() {
@@ -139,6 +140,7 @@ pub fn run() {
             commands::detect_audio_hardware_devices,
             commands::reset_client_token,
             commands::verify_master_password,
+            commands::security_alerts,
             commands::reset_master_password,
             commands::generate_invite_token,
             commands::export_processed_audio_file,

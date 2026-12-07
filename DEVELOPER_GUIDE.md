@@ -25,6 +25,7 @@ The comparison only reads those files. Nothing is uploaded.
 |---|---|
 | The update manifest (GitHub release) | Only the version check. Nothing is sent. |
 | Your licence server | Activation, licence check and configuration download, using HTTPS only (plain HTTP is allowed only to this computer, for testing). |
+| Your licence server | **Security alerts** (metadata only): the kind of event, a fixed description, the time and a hashed device code. Never configuration data, passwords, tokens or file contents. |
 | Your licence server | Publishing to users happens only when the developer presses **Publish current configuration**. **Lock Config never publishes.** |
 
 The GitHub project sync was removed.
@@ -32,6 +33,29 @@ The GitHub project sync was removed.
 The web view runs under a strict Content-Security-Policy (`connect-src ipc:`), so the user interface cannot send anything anywhere itself. Reports (Explain, Compare, Audio Diagnosis) are only saved on the Desktop.
 
 The Video & URL player loads only the link the user pastes: YouTube links play in YouTube's privacy-enhanced embed (`youtube-nocookie.com`, the only page allowed in a frame), other `https:` links as plain media. Neither can reach the app's commands. On Windows their sound passes through the Diviora engine (configuration + watermark) like all other sound.
+
+## Security alerts and consumer privacy
+
+- **Alerts to the developer.** These are recorded on the device and, if a licence server is set, also on the server:
+  - several wrong developer passwords (lockout);
+  - a debugger attached to Diviora;
+  - a locked configuration altered or copied from another device;
+  - a licence tried on a second device;
+  - an unknown licence key;
+  - a reused invite token;
+  - a wrong developer token sent to the server.
+
+  They appear in **Developer panel → 05 Security → Security Alerts**. A red banner at the top of the developer panel shows new alerts.
+- **Consumers see no processing details.** The player shows only a small green dot on the cover while the Diviora sound is active. The mode ("system-wide engine", "in-app processing"), the configuration and the watermark are shown only after the developer password.
+- **Download Processed Audio** is developer-only, in the interface and in the backend. The video player hides the browser's own download option.
+- **The developer session locks itself** after 15 minutes without input. The page drops its copy of an uploaded configuration as soon as the backend has it.
+- **Phones:**
+  - Lock Config stores the configuration encrypted with the phone's own key, in the app's private storage, so the player keeps applying it after a restart.
+  - Configurations received from the licence server are stored the same way.
+  - A file that fails to decrypt is deleted and reported as an alert.
+  - Windows-only tools (Verify, Diagnosis, Repair, Compare, the engine status line) are hidden on phones.
+  - The phone has no Windows speaker name, so the player applies everything not device-specific plus the configuration's first `Device:` block.
+- **Watermark clip mode** is detected with a matched filter against the exact keyed clip sequence, in Verify, in the audit report and in file checks. The audit report checks the track selected in the player.
 
 ## Publish to users (end-to-end encrypted, one licence = one device)
 

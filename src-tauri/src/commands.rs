@@ -24,6 +24,8 @@ fn require_access() -> Result<(), String> {
 }
 
 /// Every developer-panel command checks this in the backend; hiding the panel is not enough.
+fn is_developer() -> bool { DEVELOPER_UNLOCKED.load(std::sync::atomic::Ordering::Relaxed) }
+
 fn require_developer() -> Result<(), String> {
     if DEVELOPER_UNLOCKED.load(std::sync::atomic::Ordering::Relaxed) {
         Ok(())
@@ -69,6 +71,8 @@ fn compose_apo_payload() -> String {
     let wm = watermark_state().lock().unwrap();
     if wm.active {
         if !payload.is_empty() && !payload.ends_with('\n') { payload.push('\n'); }
+        // Not inside the last Device: block of the profile: the watermark is for every output.
+        payload.push_str("Device: all\n");
         payload.push_str(&diviora_dsp::watermark::to_config_lines(&wm.spec));
     }
     payload
@@ -91,6 +95,18 @@ fn effect_line(text: &str, device: &str, channels: usize) -> String {
 /// permission if this app is not running as Administrator). Empty = pass-through.
 fn apply_system_wide_now() -> Result<String, String> {
     if !cfg!(windows) {
+        // Phone: keep the locked copy for this app's player in step with the settings.
+        if *PROFILE_LOCKED.lock().unwrap() || local_lock_path().exists() {
+            let payload = compose_apo_payload();
+            if payload.trim().is_empty() {
+                let _ = fs::remove_file(local_lock_path());
+                *LOCAL_LOCKED.lock().unwrap() = None;
+            } else {
+                write_sealed(&local_lock_path(), &payload)?;
+                *LOCAL_LOCKED.lock().unwrap() = Some(payload);
+            }
+            return Ok("This phone's player uses the current settings.".into());
+        }
         return Ok(String::new());
     }
     let payload = compose_apo_payload();
@@ -505,6 +521,9 @@ pub fn relaunch_as_admin(app: AppHandle) -> Result<(), String> {
 /// administrator prompt (app running elevated). Otherwise the change is applied by the next
 /// Lock Config (one prompt), instead of a Windows prompt on every toggle.
 fn reapply_if_locked() -> Result<bool, String> {
+    if !cfg!(windows) {
+        return Ok(!apply_system_wide_now()?.is_empty());
+    }
     if *PROFILE_LOCKED.lock().unwrap() || crate::apo_config::config_path().exists() {
         return Ok(crate::apo_config::write_locked_config(&compose_apo_payload()).is_ok());
     }
@@ -545,23 +564,51 @@ fn system_engine_handles_output() -> bool {
 fn effective_config() -> Option<String> {
     let local = compose_apo_payload();
     if !local.trim().is_empty() { return Some(local); }
+    if let Some(t) = LOCAL_LOCKED.lock().unwrap().clone().filter(|t| !t.trim().is_empty()) { return Some(t); }
     SYNCED_CONFIG.lock().unwrap().clone().filter(|t| !t.trim().is_empty())
 }
 
-fn config_cache_path() -> PathBuf { diviora_client::state::client_dir().join("app_config.txt") }
+/// Phone: configuration locked by the developer on this device (Lock Config), kept encrypted
+/// with this device's own key in the app's private storage.
+static LOCAL_LOCKED: Mutex<Option<String>> = Mutex::new(None);
+
+fn config_cache_path() -> PathBuf { diviora_client::state::client_dir().join("app_config.dvr") }
+fn local_lock_path() -> PathBuf { diviora_client::state::client_dir().join("locked_config.dvr") }
+
+/// Encrypted with this device's key (AES-256-GCM); never stored as readable text.
+fn write_sealed(path: &std::path::Path, text: &str) -> Result<(), String> {
+    let key = diviora_client::seal::device_secret()?;
+    if let Some(d) = path.parent() { fs::create_dir_all(d).map_err(|e| e.to_string())?; }
+    fs::write(path, diviora_client::seal::seal_config(text, &key)).map_err(|e| e.to_string())
+}
+fn read_sealed(path: &std::path::Path) -> Option<String> {
+    let key = diviora_client::seal::device_secret().ok()?;
+    diviora_client::seal::open_config(&fs::read(path).ok()?, &key).ok()
+}
 
 /// Fetch the developer's configuration every 5 minutes for in-app processing. On Android it is
 /// cached in the app's private storage for offline use; on Windows it stays in memory only
 /// (the sync service locks it for the APO).
 pub fn start_background_config_sync() {
     if cfg!(target_os = "android") {
-        if let Ok(t) = fs::read_to_string(config_cache_path()) { *SYNCED_CONFIG.lock().unwrap() = Some(t); }
+        // Older versions cached it as plain text: remove that copy.
+        let _ = fs::remove_file(diviora_client::state::client_dir().join("app_config.txt"));
+        for (path, slot) in [(config_cache_path(), &SYNCED_CONFIG), (local_lock_path(), &LOCAL_LOCKED)] {
+            if !path.exists() { continue; }
+            match read_sealed(&path) {
+                Some(t) => *slot.lock().unwrap() = Some(t),
+                None => {
+                    // Altered or copied from another phone: discard it and tell the developer.
+                    let _ = fs::remove_file(&path);
+                    crate::security::alerts::report("locked_config_tampered", "A locked configuration on a phone was altered or copied from another device.");
+                }
+            }
+        }
     }
     std::thread::spawn(|| loop {
         if let Ok(Some((_v, text))) = diviora_client::sync::fetch_latest_config() {
             if cfg!(target_os = "android") {
-                let _ = fs::create_dir_all(diviora_client::state::client_dir());
-                let _ = fs::write(config_cache_path(), &text);
+                let _ = write_sealed(&config_cache_path(), &text);
             }
             *SYNCED_CONFIG.lock().unwrap() = Some(text);
         }
@@ -603,11 +650,9 @@ fn current_track(manager: &State<'_, Arc<Mutex<PlaybackManager>>>) -> String {
 fn detect_watermark_in_file(path: &str) -> Result<serde_json::Value, String> {
     let (samples, sr, ch) = decode_audio_file(path)?;
     let mono: Vec<f32> = samples.chunks(ch as usize).map(|f| f.iter().sum::<f32>() / ch as f32).collect();
-    let (id, freq, clip) = {
-        let wm = watermark_state().lock().unwrap();
-        (wm.spec.id.clone(), wm.spec.freq, wm.spec.clip.is_some())
-    };
-    let d = diviora_dsp::watermark::detect(&mono, sr, freq, &id);
+    let spec = watermark_state().lock().unwrap().spec.clone();
+    let (id, freq, clip) = (spec.id.clone(), spec.freq, spec.clip.is_some());
+    let d = diviora_dsp::watermark::detect_spec(&mono, sr, &spec);
     Ok(serde_json::json!({
         "file": path,
         "signature_id": id,
@@ -615,7 +660,7 @@ fn detect_watermark_in_file(path: &str) -> Result<serde_json::Value, String> {
         "detected": d.found,
         "score": d.score,
         "at_seconds": d.at_seconds,
-        "note": if clip { "An uploaded watermark clip is active; detection checks the frequency signature only." } else { "" }
+        "note": if clip { "Checked for the uploaded watermark clip." } else { "" }
     }))
 }
 
@@ -901,7 +946,7 @@ pub fn trigger_hardware_audio_playback(start: bool, _handle: AppHandle, manager:
             (None, false) => "unprocessed: no configuration yet",
         };
         mgr.play_file(path_str.clone(), process, how)?;
-        Ok(format!("Playback started ({}): {}", how, path_str))
+        if is_developer() { Ok(format!("Playback started ({}): {}", how, path_str)) } else { Ok("Playback started".into()) }
     } else {
         mgr.stop();
         Ok("Playback stopped".to_string())
@@ -957,7 +1002,26 @@ pub fn verify_master_password(password: String) -> Result<bool, String> {
         DEVELOPER_UNLOCKED.store(true, std::sync::atomic::Ordering::Relaxed);
         return Ok(true);
     }
+    crate::security::alerts::run_checks();
     Err(SecurityManager::login_hint())
+}
+
+/// Developer panel: security alerts from this device and, if a licence server is set, from
+/// every user device (metadata only: what happened and when).
+#[tauri::command]
+pub async fn security_alerts() -> Result<serde_json::Value, String> {
+    require_developer()?;
+    let local = crate::security::alerts::local_events();
+    let server = tauri::async_runtime::spawn_blocking(|| {
+        let dev = diviora_client::state::developer_credentials()?;
+        Some(diviora_client::server::admin_security_events(&dev.server_url, &dev.admin_token))
+    }).await.map_err(|e| e.to_string())?;
+    let (server_events, server_note) = match server {
+        None => (serde_json::json!([]), "No licence server is set: alerts from user devices appear here once it is.".to_string()),
+        Some(Ok(v)) => (v.get("events").cloned().unwrap_or(serde_json::json!([])), String::new()),
+        Some(Err(e)) => (serde_json::json!([]), format!("Licence server not reachable: {}", e)),
+    };
+    Ok(serde_json::json!({ "local": local, "server": server_events, "note": server_note }))
 }
 
 /// Developer panel closed (Ctrl+Shift+D again): drop the developer's access for this session.
@@ -1001,7 +1065,7 @@ pub fn generate_invite_token(days_valid: u32) -> Result<String, String> {
 
 #[tauri::command]
 pub fn export_processed_audio_file(source_path: String, _manager: State<'_, Arc<Mutex<PlaybackManager>>>) -> Result<String, String> {
-    require_access()?;
+    require_developer()?;
     let (mut samples, sr, ch) = decode_audio_file(&source_path)?;
     let payload = effective_config().unwrap_or_default();
     let stages = diviora_dsp::analysis::process_file_samples(&payload, &mut samples, sr, ch as usize);
@@ -1112,7 +1176,7 @@ pub async fn verify_system_audio() -> Result<serde_json::Value, String> {
         let rms = (mono.iter().map(|v| (*v as f64).powi(2)).sum::<f64>() / mono.len().max(1) as f64).sqrt();
         let level_db = if rms > 1e-9 { 20.0 * rms.log10() } else { -120.0 };
         let watermark = wm.as_ref().map(|w| {
-            let d = diviora_dsp::watermark::detect_with_period(&mono, sr, w.freq, &w.id, w.interval_s);
+            let d = diviora_dsp::watermark::detect_spec(&mono, sr, w);
             serde_json::json!({ "expected_id": w.id, "carrier_hz": w.freq, "detected": d.found, "score": d.score, "at_seconds": d.at_seconds })
         });
 
@@ -1214,6 +1278,7 @@ pub fn clear_watermark_signature(manager: State<'_, Arc<Mutex<PlaybackManager>>>
 
 #[tauri::command]
 pub fn ingest_dropped_paths(paths: Vec<String>, manager: State<'_, Arc<Mutex<PlaybackManager>>>) -> Result<serde_json::Value, String> {
+    require_access()?;
     let mgr = manager.inner();
     let mutex_lock = mgr.lock().unwrap();
     let mut flat_files = Vec::new();
@@ -1254,9 +1319,10 @@ pub fn generate_apo_verification_report(config_data: String) -> Result<String, S
 }
 
 #[tauri::command]
-pub fn generate_watermark_audit_report(manager: State<'_, Arc<Mutex<PlaybackManager>>>) -> Result<String, String> {
+pub fn generate_watermark_audit_report(path: Option<String>, manager: State<'_, Arc<Mutex<PlaybackManager>>>) -> Result<String, String> {
     require_developer()?;
-    let track = current_track(&manager);
+    // The track selected in the player (else the one playing).
+    let track = path.filter(|p| !p.is_empty() && std::path::Path::new(p).is_file()).unwrap_or_else(|| current_track(&manager));
     let detection = if track.is_empty() || track == crate::playback::manager::TEST_TONE {
         "No track loaded: load a file in the player to check it for the watermark.".to_string()
     } else {
@@ -1275,8 +1341,8 @@ pub fn generate_watermark_audit_report(manager: State<'_, Arc<Mutex<PlaybackMana
                     let src = rodio::buffer::SamplesBuffer::new(ch, sr, samples);
                     let out: Vec<f32> = crate::playback::processed::ProcessedSource::new(src, &cfg).collect();
                     let mono: Vec<f32> = out.chunks(ch as usize).map(|f| f.iter().sum::<f32>() / ch as f32).collect();
-                    let (id, freq, interval) = { let wm = watermark_state().lock().unwrap(); (wm.spec.id.clone(), wm.spec.freq, wm.spec.interval_s) };
-                    let d = diviora_dsp::watermark::detect_with_period(&mono, sr, freq, &id, interval);
+                    let spec = watermark_state().lock().unwrap().spec.clone();
+                    let d = diviora_dsp::watermark::detect_spec(&mono, sr, &spec);
                     format!("After Diviora processing:  watermark {} (score {:.2}, at {:.1} s; {:.1} s of audio)",
                         if d.found { "FOUND" } else { "not found" }, d.score, d.at_seconds, mono.len() as f64 / sr as f64)
                 }
@@ -1313,7 +1379,8 @@ pub fn media_processing_status() -> serde_json::Value {
     } else {
         "ℹ On phones only the audio player above applies the configuration and watermark; video and web sound is played unprocessed."
     };
-    serde_json::json!({ "processed": engine, "text": text })
+    // Consumers never see what is applied (configuration, watermark): only the flag for the dot.
+    serde_json::json!({ "processed": engine, "text": if is_developer() { text } else { "" } })
 }
 
 /// Is the Diviora CLSID in the effect list of the speakers the installer attached it to?
@@ -1477,7 +1544,10 @@ pub fn check_playback_queue_status(manager: State<'_, Arc<Mutex<PlaybackManager>
         "state": state,
         "error": detail,
         "output_device": mgr.output_device.lock().unwrap().clone(),
-        "mode": mgr.mode.lock().unwrap().clone(),
+        // How the sound is processed is shown in the developer panel only; consumers get a
+        // plain "active" flag for the small status dot.
+        "mode": if is_developer() { mgr.mode.lock().unwrap().clone() } else { String::new() },
+        "active_profile": !mgr.mode.lock().unwrap().starts_with("unprocessed"),
         "level_db": level_db,
         "position_s": mgr.position_secs(),
         "duration_s": mgr.duration_secs(),
@@ -1495,6 +1565,13 @@ pub fn enforce_global_hardware_apo(manager: State<'_, Arc<Mutex<PlaybackManager>
     let payload = compose_apo_payload();
     if payload.trim().is_empty() {
         return Err("Upload a configuration file (or enable the watermark) first, then press Lock Config.".to_string());
+    }
+    if !cfg!(windows) {
+        // Phone: there is no system audio engine; lock it for this app's player, encrypted.
+        write_sealed(&local_lock_path(), &payload)?;
+        *LOCAL_LOCKED.lock().unwrap() = Some(payload);
+        *PROFILE_LOCKED.lock().unwrap() = true;
+        return Ok("Configuration locked on this phone (encrypted, private to this app). Everything this app plays now uses it, also after a restart. Nothing was sent over the internet.".into());
     }
     let path = crate::apo_config::write_locked_config_elevated(&payload)?;
     crate::apo_config::remove_legacy_plaintext();

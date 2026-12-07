@@ -94,6 +94,14 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
                 nonce       BLOB NOT NULL,
                 ciphertext  BLOB NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS security_events (
+                id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                at          INTEGER NOT NULL,
+                kind        TEXT NOT NULL,
+                detail      TEXT NOT NULL,
+                device      TEXT NOT NULL,
+                license_key TEXT
+            );
             CREATE TABLE IF NOT EXISTS config_keys (
                 version     INTEGER NOT NULL,
                 license_key TEXT NOT NULL,
@@ -136,8 +144,32 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
             raise HTTPException(403, "Licence no longer valid for this device.")
         return license_key, device_id
 
+    # Security alerts for the developer: metadata only (what happened, when, which device as
+    # a short hash). Never configuration data, passwords or tokens.
+    SECURITY_KINDS = {
+        "dev_password_lockout", "debugger_detected", "locked_config_tampered", "developer_files_tampered",
+        "licence_other_device", "admin_token_rejected", "invite_reused", "unknown_licence",
+    }
+
+    def device_tag(device_id: str) -> str:
+        return hashlib.sha256(("diviora-dev:" + (device_id or "")).encode()).hexdigest()[:12]
+
+    def record_event(kind: str, detail: str, device_id: str = "", license_key: Optional[str] = None):
+        now = int(time.time())
+        with db() as c:
+            tag = device_tag(device_id) if device_id else "server"
+            # At most 30 events of one kind per device and day, and the newest 5000 overall.
+            n = c.execute("SELECT COUNT(*) AS n FROM security_events WHERE device=? AND kind=? AND at>?",
+                          (tag, kind, now - 86400)).fetchone()["n"]
+            if n >= 30:
+                return
+            c.execute("INSERT INTO security_events (at, kind, detail, device, license_key) VALUES (?,?,?,?,?)",
+                      (now, kind, detail[:200], tag, license_key))
+            c.execute("DELETE FROM security_events WHERE id <= (SELECT MAX(id) FROM security_events) - 5000")
+
     def require_admin(authorization: str = Header(default="")):
         if not hmac.compare_digest(authorization.removeprefix("Bearer ").strip(), s.admin_token):
+            record_event("admin_token_rejected", "A request used a wrong developer token.")
             raise HTTPException(401, "Developer token required.")
 
     def require_session(authorization: str = Header(default="")):
@@ -175,6 +207,12 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         sealed: str = Field(min_length=40, max_length=8 * 1024 * 1024)  # base64, end-to-end encrypted
         keys: dict[str, str] = {}  # licence key -> content key wrapped for that device (base64)
 
+    class SecurityEvent(BaseModel):
+        kind: str = Field(min_length=3, max_length=40)
+        detail: str = Field(default="", max_length=200)
+        device_id: str = Field(min_length=8, max_length=128)
+        license_key: Optional[str] = Field(default=None, max_length=64)
+
     class MoreKeys(BaseModel):
         keys: dict[str, str]
 
@@ -199,12 +237,14 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         with db() as c:
             row = c.execute("SELECT * FROM licenses WHERE license_key=?", (key,)).fetchone()
             if not row:
+                record_event("unknown_licence", "Activation with a licence key that does not exist.", p.device_id)
                 raise HTTPException(401, "Unknown licence key.")
             if row["revoked"]:
                 raise HTTPException(403, "This licence has been revoked.")
             if row["expires_at"] < time.time():
                 raise HTTPException(403, "This licence has expired.")
             if row["device_id"] and row["device_id"] != p.device_id:
+                record_event("licence_other_device", "A licence bound to one device was tried on another device.", p.device_id, key)
                 raise HTTPException(403, "This licence is already bound to another device (one ID = one device).")
             if not row["device_id"]:
                 c.execute("UPDATE licenses SET device_id=? WHERE license_key=?", (p.device_id, key))
@@ -224,6 +264,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
             if not inv:
                 raise HTTPException(401, "Unknown invite token.")
             if inv["redeemed_by"]:
+                record_event("invite_reused", "An invite token that was already used was tried again.", p.device_id)
                 raise HTTPException(403, "This invite token has already been used.")
             key = new_key("DVL")
             now = int(time.time())
@@ -330,6 +371,21 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
             c.execute("DELETE FROM config_keys")
             c.execute("DELETE FROM configs")
         return {"withdrawn": True}
+
+    @app.post("/api/v3/security-event")
+    def security_event(p: SecurityEvent):
+        if p.kind not in SECURITY_KINDS or p.kind in ("admin_token_rejected", "licence_other_device", "invite_reused", "unknown_licence"):
+            raise HTTPException(400, "Unknown event.")
+        key = (p.license_key or "").strip().upper()[:64] or None
+        record_event(p.kind, p.detail, p.device_id, key)
+        return {"status": "recorded"}
+
+    @app.get("/api/v3/admin/security-events", dependencies=[Depends(require_admin)])
+    def security_events(since: int = 0):
+        with db() as c:
+            rows = c.execute("SELECT id, at, kind, detail, device, license_key FROM security_events WHERE id>? "
+                             "ORDER BY id DESC LIMIT 200", (since,)).fetchall()
+        return {"events": [dict(r) for r in rows]}
 
     @app.get("/api/v3/admin/devices", dependencies=[Depends(require_admin)])
     def devices():
