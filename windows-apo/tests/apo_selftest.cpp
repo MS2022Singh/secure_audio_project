@@ -71,7 +71,52 @@ static double RunBlockDb(IAudioProcessingObjectRT* rt, double freq, int blocks) 
     return 10 * log10(sumOut / sumIn);
 }
 
-int main() {
+// apo_selftest.exe --sealed <dll> <want dB>: a DLL made by "Generate DLL" must use the
+// configuration sealed in it and ignore config.dvr (here a conflicting -24 dB one).
+static int SealedTest(const wchar_t* dllPath, double want) {
+    wchar_t tmpDir[MAX_PATH];
+    GetTempPathW(MAX_PATH, tmpDir);
+    std::wstring pd = std::wstring(tmpDir) + L"diviora_apo_sealedtest";
+    CreateDirectoryW(pd.c_str(), nullptr);
+    CreateDirectoryW((pd + L"\\Diviora").c_str(), nullptr);
+    CreateDirectoryW((pd + L"\\Diviora\\apo").c_str(), nullptr);
+    std::wstring cfg = pd + L"\\Diviora\\apo\\config.dvr";
+    SetEnvironmentVariableW(L"ProgramData", pd.c_str());
+    WriteConfig(cfg, "Preamp: -24 dB\n");
+    HMODULE dll = LoadLibraryW(dllPath);
+    if (!dll) { printf("FAIL load %lu\n", GetLastError()); return 1; }
+    auto getCO = (HRESULT(WINAPI*)(REFCLSID, REFIID, void**))GetProcAddress(dll, "DllGetClassObject");
+    IClassFactory* cf = nullptr;
+    if (!getCO || FAILED(getCO(CLSID_DivioraAPO, IID_IClassFactory, (void**)&cf))) { printf("FAIL factory\n"); return 1; }
+    IAudioProcessingObject* apo = nullptr;
+    cf->CreateInstance(nullptr, __uuidof(IAudioProcessingObject), (void**)&apo);
+    IAudioProcessingObjectConfiguration* conf = nullptr; IAudioProcessingObjectRT* rt = nullptr;
+    apo->QueryInterface(__uuidof(IAudioProcessingObjectConfiguration), (void**)&conf);
+    apo->QueryInterface(__uuidof(IAudioProcessingObjectRT), (void**)&rt);
+    apo->Initialize(0, nullptr);
+    FakeMediaType mt;
+    APO_CONNECTION_DESCRIPTOR d{ APO_CONNECTION_BUFFER_TYPE_EXTERNAL, 0, 480, &mt, 0 };
+    APO_CONNECTION_DESCRIPTOR* pd1 = &d;
+    conf->LockForProcess(1, &pd1, 1, &pd1);
+    Sleep(1500);
+    double got = RunBlockDb(rt, 1000, 40);
+    bool ok = fabs(got - want) <= 0.05;
+    printf("sealed DLL %ls: %8.2f dB (want %6.1f) %s\n", dllPath, got, want, ok ? "PASS" : "FAIL");
+    Sleep(1200);
+    char st[1024] = {}; DWORD r = 0;
+    HANDLE s = CreateFileW((pd + L"\\Diviora\\apo\\status\\apo_status.json").c_str(), GENERIC_READ, FILE_SHARE_READ|FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (s != INVALID_HANDLE_VALUE) { ReadFile(s, st, sizeof(st) - 1, &r, nullptr); CloseHandle(s); }
+    printf("status: %s", r ? st : "MISSING\n");
+    bool embeddedFlag = strstr(st, "\"embedded_config\":true") != nullptr;
+    if (!embeddedFlag) printf("status does not report embedded_config: FAIL\n");
+    conf->UnlockForProcess();
+    rt->Release(); conf->Release(); apo->Release(); cf->Release();
+    DeleteFileW(cfg.c_str());
+    return (ok && embeddedFlag) ? 0 : 1;
+}
+
+int wmain(int argc, wchar_t** argv) {
+    if (argc >= 4 && wcscmp(argv[1], L"--sealed") == 0) return SealedTest(argv[2], _wtof(argv[3]));
     wchar_t tmpDir[MAX_PATH];
     GetTempPathW(MAX_PATH, tmpDir);
     std::wstring pd = std::wstring(tmpDir) + L"diviora_apo_selftest";

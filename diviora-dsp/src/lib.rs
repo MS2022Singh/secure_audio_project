@@ -12,6 +12,7 @@ pub mod eqapo;
 pub mod expr;
 pub mod ffi;
 pub mod portable;
+pub mod embedded;
 pub mod watermark;
 pub mod wav;
 pub mod conv;

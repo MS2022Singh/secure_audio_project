@@ -144,6 +144,7 @@ pub fn run() {
             commands::security_alerts,
             commands::users_overview,
             commands::export_processed_media,
+            commands::generate_config_dll,
             commands::save_processed_video,
             commands::reset_master_password,
             commands::generate_invite_token,

@@ -27,6 +27,20 @@ jobs:
         working-directory: windows-apo/build/Release
         run: .\apo_selftest.exe
 
+      - name: Generated DLL self-test (sealed configuration used, config.dvr ignored, altered copy plays normally)
+        shell: pwsh
+        run: |
+          cd diviora-dsp
+          cargo run --release --example seal_dll -- ..\windows-apo\build\Release\DivioraAPO.dll "Preamp: -9 dB\n" ..\windows-apo\build\Release\sealed_test.dll
+          cargo run --release --example seal_dll -- ..\windows-apo\build\Release\DivioraAPO.dll "Preamp: -9 dB\n" ..\windows-apo\build\Release\tampered_test.dll --tamper
+          cd ..\windows-apo\build\Release
+          .\apo_selftest.exe --sealed "$PWD\sealed_test.dll" -9
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          # Altered: the sealed block is rejected and config.dvr is still ignored -> 0 dB, never -24 dB or silence.
+          .\apo_selftest.exe --sealed "$PWD\tampered_test.dll" 0
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Remove-Item sealed_test.dll, tampered_test.dll
+
       - name: Sync service build (diviora-sync)
         working-directory: diviora-sync
         run: cargo build --release
@@ -228,6 +242,8 @@ jobs:
           mkdir out
           find dl -name "*-setup.exe" -exec cp {} out/Diviora-Setup-windows-x64.exe \;
           find dl -name "Diviora-android-test.apk" -exec cp {} out/Diviora-android-test.apk \;
+          # Engine DLL for the developer panel's "Generate DLL" on phones (no configuration in it).
+          find dl -name "DivioraAPO.dll" -exec cp {} out/DivioraAPO.dll \;
           ls -la out
           test -f out/Diviora-Setup-windows-x64.exe && test -f out/Diviora-android-test.apk
           # Update manifest: Windows installs it automatically (signature checked by the app);

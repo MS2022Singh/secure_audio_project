@@ -51,12 +51,14 @@ private:
     ConfigManager() = default;
     void ThreadMain();
     bool ReloadIfChanged();       // returns true if text changed
+    bool LoadEmbedded();          // configuration sealed into this DLL file (Generate DLL)
     void WriteStatus();
 
     std::mutex m_mutex;
     std::vector<DivioraAPO*> m_instances;
     std::string m_text;
     std::atomic<bool> m_threadStarted{false};
+    bool m_embedded = false;      // true: this DLL carries its own configuration; config.dvr is ignored
 
     // Loader state (only touched by the watcher thread, except where noted).
     FILETIME m_lastWrite{};

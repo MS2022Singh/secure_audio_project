@@ -55,6 +55,10 @@ Run Diviora as Administrator, upload the config and press **Lock Config**. Chang
 - **Write-restricted token:** the status folder grants `NT SERVICE\Audiosrv` and `WRITE RESTRICTED`.
 - **Reboot or `Restart-Service Audiosrv`** after changing the effect list or the DLL.
 
+## Generated DLLs (sealed configuration)
+
+The developer panel's **Generate DLL** appends `[sealed block][u32 length]["DVREMBD1"]` after the last PE section (format in `../diviora-dsp/src/embedded.rs`). `ConfigManager::LoadEmbedded` reads it from the DLL's own file at start; if present, `config.dvr` is ignored. An altered block means pass-through. Test: `apo_selftest.exe --sealed <dll> <want dB>`.
+
 ## Safety rules built in
 
 - A missing, corrupt or undecryptable config means pass-through (normal sound), never silence.

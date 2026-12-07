@@ -1243,6 +1243,94 @@ fn safe_stem(name: &str) -> String {
     if clean.trim().is_empty() { "media".into() } else { clean }
 }
 
+/// Engine DLL (no configuration in it) for Generate DLL: the installed copy on Windows,
+/// otherwise the one published with the current test build (downloading it sends nothing).
+fn engine_dll_bytes() -> Result<Vec<u8>, String> {
+    let mut candidates: Vec<PathBuf> = vec![];
+    if let Ok(e) = std::env::current_exe() {
+        if let Some(d) = e.parent() {
+            candidates.push(d.join("apo").join("DivioraAPO.dll"));
+            candidates.push(d.join("resources").join("apo").join("DivioraAPO.dll"));
+        }
+    }
+    if cfg!(windows) {
+        let pf = std::env::var("ProgramFiles").unwrap_or_else(|_| "C:\\Program Files".into());
+        candidates.push(std::path::Path::new(&pf).join("Diviora").join("DivioraAPO.dll"));
+    }
+    if let Some(r) = find_repo_root() { candidates.push(r.join("windows-apo").join("build").join("Release").join("DivioraAPO.dll")); }
+    for c in candidates {
+        if let Ok(b) = fs::read(&c) {
+            if b.len() > 1024 && &b[..2] == b"MZ" { return Ok(b); }
+        }
+    }
+    diviora_client::server::get_bytes(
+        "https://github.com/MS2022Singh/secure_audio_project/releases/download/test-build/DivioraAPO.dll",
+        64 * 1024 * 1024,
+    ).map_err(|e| format!("The engine DLL is not on this device and could not be downloaded ({}).", e))
+}
+
+/// Developer only: a copy of DivioraAPO.dll with the current configuration (equalizer +
+/// watermark, include and impulse files) sealed inside it: encrypted, and rejected if any
+/// byte is changed. Windows loads it like the normal engine; it ignores config.dvr.
+#[tauri::command]
+pub async fn generate_config_dll() -> Result<String, String> {
+    require_developer()?;
+    let text = effective_config().ok_or("Upload a configuration first.")?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let dll = engine_dll_bytes()?;
+        let mut nonce = [0u8; 12];
+        getrandom::getrandom(&mut nonce).map_err(|e| format!("No random source: {}", e))?;
+        let out = diviora_dsp::embedded::embed(&dll, &text, nonce)?;
+        // Self-check before saving: the sealed copy must open to exactly this configuration.
+        match diviora_dsp::embedded::extract(&out) {
+            Some(Ok(t)) if t == text => {}
+            _ => return Err("The generated DLL failed its own check; nothing was saved.".into()),
+        }
+        let stamp = chrono_like_stamp();
+        let name = format!("DivioraAPO-config-{}.dll", stamp);
+        let path = save_binary_export(&name, &out)?;
+        Ok(format!(
+            "DLL generated: {}\n{:.1} MB. The configuration is sealed inside it (encrypted; any change to the file makes it play normal sound). \
+To use it on a PC: replace C:\\Program Files\\Diviora\\DivioraAPO.dll with it (renamed to DivioraAPO.dll) and restart Windows audio.",
+            path.display(), out.len() as f64 / 1_048_576.0))
+    }).await.map_err(|e| e.to_string())?
+}
+
+fn chrono_like_stamp() -> String {
+    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let days = (secs / 86_400) as i64;
+    // Civil date from days since 1970 (Howard Hinnant's algorithm), UTC.
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + if m <= 2 { 1 } else { 0 };
+    let t = secs % 86_400;
+    format!("{:04}{:02}{:02}-{:02}{:02}", y, m, d, t / 3600, (t / 60) % 60)
+}
+
+/// Save a non-media export: Desktop on Windows, Download/Diviora on phones.
+fn save_binary_export(file_name: &str, bytes: &[u8]) -> Result<PathBuf, String> {
+    if cfg!(target_os = "android") {
+        let dir = PathBuf::from("/storage/emulated/0/Download/Diviora");
+        if fs::create_dir_all(&dir).is_ok() {
+            let p = dir.join(file_name);
+            if fs::write(&p, bytes).is_ok() { return Ok(p); }
+        }
+        let p = diviora_client::state::client_dir().join(file_name);
+        fs::write(&p, bytes).map_err(|e| format!("Cannot write {}: {}", p.display(), e))?;
+        Ok(p)
+    } else {
+        let out = desktop_file(file_name);
+        fs::write(&out, bytes).map_err(|e| format!("Cannot write {}: {}", out.display(), e))?;
+        Ok(out)
+    }
+}
+
 /// Save an export: Desktop on Windows, the app library on phones.
 fn save_export(file_name: &str, bytes: &[u8]) -> Result<PathBuf, String> {
     if cfg!(target_os = "android") {

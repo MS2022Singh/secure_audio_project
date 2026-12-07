@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased — Generate DLL
+
+- Developer panel: **⚙ Generate DLL** downloads a copy of the engine DLL with the current configuration sealed (encrypted, tamper-rejecting) inside it. The engine reads a sealed configuration from its own file and then ignores config.dvr. Covered by a new CI self-test.
+- The engine DLL is published with each test build (used by Generate DLL on phones).
+
 ## Unreleased — phone applies device-specific configuration sections
 
 - Phones now evaluate `If:` / `Device:` conditions with the device names named in the configuration, choosing the one that changes the sound most, so configurations written for a particular PC's speakers are no longer skipped on the phone.

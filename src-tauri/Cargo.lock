@@ -1145,8 +1145,10 @@ dependencies = [
 name = "diviora-dsp"
 version = "0.1.0"
 dependencies = [
+ "aes-gcm",
  "realfft",
  "regex-lite",
+ "sha2 0.10.9",
 ]
 
 [[package]]

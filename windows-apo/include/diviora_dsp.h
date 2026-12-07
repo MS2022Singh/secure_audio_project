@@ -21,6 +21,12 @@ void dvr_engine_process(DvrEngine* engine, float* buffer, uint32_t frames, uint3
 // Never call on the real-time thread.
 void dvr_engine_destroy(DvrEngine* engine);
 
+// Configuration sealed into the DLL file by the developer "Generate DLL" tool.
+// blob: the sealed block from the end of the DLL file. Returns the UTF-8 text (free with
+// dvr_bytes_free) or NULL if the block was changed or damaged.
+uint8_t* dvr_embedded_open(const uint8_t* blob, size_t blob_len, size_t* out_len);
+void dvr_bytes_free(uint8_t* p, size_t len);
+
 #ifdef __cplusplus
 }
 #endif

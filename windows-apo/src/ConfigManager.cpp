@@ -1,6 +1,7 @@
 #include "ConfigManager.h"
 #include "DivioraAPO.h"
 #include "DebugLog.h"
+#include "diviora_dsp.h"
 #include <wincrypt.h>
 #include <cstdio>
 #include <thread>
@@ -61,6 +62,11 @@ void ConfigManager::EnsureThread() {
     m_configPath = m_baseDir + L"\\config.dvr";
     m_statusDir  = m_baseDir + L"\\status";
     m_statusPath = m_statusDir + L"\\apo_status.json";
+    if (LoadEmbedded()) {
+        // Instances created before this point pick the text up on their next lock.
+        m_revision++;
+        m_lastError = L"none (configuration sealed in this DLL)";
+    }
     // The DLL is never unloaded (DllCanUnloadNow returns S_FALSE), so this thread
     // lives as long as audiodg.exe and is never joined.
     std::thread([this] { ThreadMain(); }).detach();
@@ -99,8 +105,62 @@ void ConfigManager::ThreadMain() {
     }
 }
 
+// A DLL made by the developer "Generate DLL" tool ends with
+//   [sealed block][u32 LE block length]["DVREMBD1"]   (diviora-dsp/src/embedded.rs)
+// The Windows loader ignores bytes after the last section. Returns true when such a block
+// exists; m_text is then its configuration, or empty (pass-through) if it was altered.
+bool ConfigManager::LoadEmbedded() {
+    HMODULE self = nullptr;
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                            reinterpret_cast<LPCWSTR>(&DivioraStats), &self)) return false;
+    wchar_t path[MAX_PATH * 2];
+    DWORD plen = GetModuleFileNameW(self, path, MAX_PATH * 2);
+    if (plen == 0 || plen >= MAX_PATH * 2) return false;
+    HANDLE h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    bool found = false;
+    std::string text;
+    LARGE_INTEGER size{};
+    unsigned char trailer[12];
+    DWORD got = 0;
+    if (GetFileSizeEx(h, &size) && size.QuadPart > 12) {
+        LARGE_INTEGER pos; pos.QuadPart = size.QuadPart - 12;
+        if (SetFilePointerEx(h, pos, nullptr, FILE_BEGIN) && ReadFile(h, trailer, 12, &got, nullptr) && got == 12
+            && memcmp(trailer + 4, "DVREMBD1", 8) == 0) {
+            UINT32 len = 0;
+            memcpy(&len, trailer, 4);
+            if (len >= 29 && len <= 64u * 1024 * 1024 && static_cast<LONGLONG>(len) <= size.QuadPart - 12) {
+                found = true;
+                std::string blob(len, '\0');
+                pos.QuadPart = size.QuadPart - 12 - len;
+                if (SetFilePointerEx(h, pos, nullptr, FILE_BEGIN) && ReadFile(h, &blob[0], len, &got, nullptr) && got == len) {
+                    size_t outLen = 0;
+                    uint8_t* p = dvr_embedded_open(reinterpret_cast<const uint8_t*>(blob.data()), blob.size(), &outLen);
+                    if (p) {
+                        text.assign(reinterpret_cast<char*>(p), outLen);
+                        dvr_bytes_free(p, outLen);
+                    }
+                }
+                SecureZeroMemory(&blob[0], blob.size());
+            }
+        }
+    }
+    CloseHandle(h);
+    if (!found) return false;
+    DvrLog(L"Configuration sealed in this DLL: %s (%u bytes)", text.empty() ? L"REJECTED (altered)" : L"loaded",
+           (unsigned)text.size());
+    std::lock_guard<std::mutex> g(m_mutex);
+    m_embedded = true;
+    m_text = text;
+    if (text.empty()) m_lastError = L"sealed configuration in this DLL was altered (pass-through)";
+    if (!text.empty()) SecureZeroMemory(&text[0], text.size());
+    return true;
+}
+
 // Reads, validates and decrypts config.dvr when its size or timestamp changed.
 bool ConfigManager::ReloadIfChanged() {
+    if (m_embedded) return false; // a generated DLL never takes another configuration
     WIN32_FILE_ATTRIBUTE_DATA fad{};
     if (!GetFileAttributesExW(m_configPath.c_str(), GetFileExInfoStandard, &fad)) {
         DWORD err = GetLastError();
@@ -203,12 +263,12 @@ void ConfigManager::WriteStatus() {
         "\"instances\":%ld,\"locked\":%ld,\"process_calls\":%lld,\"processed_frames\":%lld,"
         "\"filtered_frames\":%lld,\"sample_rate\":%ld,\"channels\":%ld,\"non_float_streams\":%ld,"
         "\"config_revision\":%lld,\"config_loaded\":%s,\"last_error\":\"%s\",\"status_dir_error\":%lu,"
-        "\"active_stages\":%ld,\"config_warnings\":%ld,\"device\":\"%s\"}\n",
+        "\"active_stages\":%ld,\"config_warnings\":%ld,\"device\":\"%s\",\"embedded_config\":%s}\n",
         GetCurrentProcessId(), Narrow(exeName).c_str(), GetTickCount64(),
         st.instances.load(), st.locked.load(), st.process_calls.load(), st.processed_frames.load(),
         st.filtered_frames.load(), st.last_sample_rate.load(), st.last_channels.load(), st.non_float_streams.load(),
         m_revision, hasConfig ? "true" : "false", Narrow(m_lastError).c_str(), m_statusWriteError,
-        st.active_stages.load(), st.config_warnings.load(), device.c_str());
+        st.active_stages.load(), st.config_warnings.load(), device.c_str(), m_embedded ? "true" : "false");
     if (n <= 0) return;
 
     auto writeAtomically = [&](const std::wstring& path) -> DWORD {

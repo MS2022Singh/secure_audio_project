@@ -368,6 +368,7 @@
                             📁 Click to Sync / Update Master Target Configuration File
                         </div>
                         <button id="btnLockApoConfig" class="btn-outline-green">🔒 Lock Config</button>
+                        <button id="btnGenerateConfigDll" class="btn-outline-green dev-only" title="Download a DivioraAPO.dll with this configuration sealed inside it (developer only)">⚙ Generate DLL</button>
                         <button id="btnRemoveApoFile" class="btn-red-outline">✕ Remove Config File</button>
                     </div>
                     <input type="file" id="apoFileHiddenLoader" style="display:none;" accept=".txt,.apo,.wav" multiple title="Select the configuration, plus any Include .txt files and Convolution .wav files it uses" />
@@ -1781,6 +1782,15 @@
             } catch (err) {
                 alert("Lock Config failed: " + err + (String(err).toLowerCase().includes('access') ? "\n\nRun Diviora as Administrator (right-click → Run as administrator) to lock a configuration." : ""));
             }
+        });
+
+        // Generate DLL (developer only): the engine DLL with this configuration sealed inside.
+        document.getElementById('btnGenerateConfigDll').addEventListener('click', async (e) => {
+            const b = e.currentTarget, t = b.textContent;
+            b.disabled = true; b.textContent = '⚙ Generating...';
+            try { alert(await invokeCmd('generate_config_dll')); }
+            catch (err) { alert("Generate DLL failed: " + err); }
+            finally { b.disabled = false; b.textContent = t; }
         });
 
         // Publish to users (end-to-end encrypted, per device)

@@ -169,3 +169,38 @@ mod tests {
         assert!(d.found, "{:?}", d);
     }
 }
+
+/// Open a configuration sealed into the DLL file (see `embedded.rs`). `blob` is the
+/// sealed block read from the end of the DLL. On success returns a malloc-free buffer
+/// owned by Rust holding the UTF-8 text (length in `out_len`); free it with
+/// `dvr_bytes_free`. Returns null if the block was changed or damaged.
+#[no_mangle]
+pub extern "C" fn dvr_embedded_open(blob: *const u8, blob_len: usize, out_len: *mut usize) -> *mut u8 {
+    if blob.is_null() || out_len.is_null() || blob_len == 0 || blob_len > crate::embedded::MAX_BLOB {
+        return std::ptr::null_mut();
+    }
+    catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: caller guarantees `blob` points to `blob_len` readable bytes.
+        let data = unsafe { std::slice::from_raw_parts(blob, blob_len) };
+        match crate::embedded::open_blob(data) {
+            Ok(text) => {
+                let boxed: Box<[u8]> = text.into_bytes().into_boxed_slice();
+                unsafe { *out_len = boxed.len() };
+                Box::into_raw(boxed) as *mut u8
+            }
+            Err(_) => std::ptr::null_mut(),
+        }
+    }))
+    .unwrap_or(std::ptr::null_mut())
+}
+
+/// Free a buffer returned by `dvr_embedded_open` (zeroed first).
+#[no_mangle]
+pub extern "C" fn dvr_bytes_free(p: *mut u8, len: usize) {
+    if p.is_null() { return; }
+    let _ = catch_unwind(AssertUnwindSafe(|| unsafe {
+        let mut b: Box<[u8]> = Box::from_raw(std::ptr::slice_from_raw_parts_mut(p, len));
+        for x in b.iter_mut() { std::ptr::write_volatile(x, 0); }
+        drop(b);
+    }));
+}

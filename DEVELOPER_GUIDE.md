@@ -116,3 +116,14 @@ Android does not allow installing an older version over a newer one. To roll bac
   - **Download processed audio:** WAV, for a file you open or a direct https media link. MP4, M4A and MOV with AAC sound are supported.
   - **Download processed video:** WebM, recorded in real time with the processed sound.
   - YouTube links cannot be exported: YouTube does not allow downloading, and its player gives no access to the sound.
+
+## Generate DLL (developer only)
+
+**Developer panel → ⚙ Generate DLL** saves `DivioraAPO-config-<date>.dll` (Desktop on Windows, `Download/Diviora` on phones).
+
+- It is the normal engine `DivioraAPO.dll` with the current configuration (equalizer, include and impulse files, watermark) sealed at the end of the file: AES-256-GCM encrypted, so the text is never readable in the file, and any changed byte is rejected (the DLL then plays normal sound, never an altered configuration or silence).
+- Windows loads it exactly like the normal engine. A generated DLL uses only its own sealed configuration and ignores `config.dvr`; the status file reports `"embedded_config": true`.
+- To use it: replace `C:\Program Files\Diviora\DivioraAPO.dll` with it (renamed to `DivioraAPO.dll`) and restart Windows audio (or reboot).
+- On a phone the engine is fetched from the current test build (nothing is sent); on Windows the installed copy is used.
+- Limit: the key is built into the code. Ordinary tools cannot read or change the configuration, but an expert reverse engineering the DLL could recover it; no software that must run a configuration can prevent that.
+- Checked on every build: CI seals `Preamp: -9 dB` into a copy, and `apo_selftest.exe --sealed` confirms -9 dB with a conflicting config.dvr present, and 0 dB (pass-through) for a copy with one altered byte.
