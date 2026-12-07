@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased — phone applies device-specific configuration sections
+
+- Phones now evaluate `If:` / `Device:` conditions with the device names named in the configuration, choosing the one that changes the sound most, so configurations written for a particular PC's speakers are no longer skipped on the phone.
+- Configurations pushed from the developer PC carry a `# DivioraTargetDevice:` comment (ignored by Equalizer APO) so phones follow the same sections as that PC.
+- Audio Diagnosis on phones now shows how many stages run and which device name the conditions were evaluated for.
+
 ## Latest test build
 
 - **Phone:**

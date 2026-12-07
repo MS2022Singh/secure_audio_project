@@ -48,8 +48,7 @@ impl<S: Source<Item = f32>> ProcessedSource<S> {
             // The phone has no Windows device name: use the device block and layout in which the
             // configuration does what it does on the developer's PC (measured once).
             let plan = cached_plan(config_text, sr, channels);
-            let ctx = diviora_dsp::Context { sample_rate: sr, channels: plan.process_channels, ..Default::default() };
-            let cfg = diviora_dsp::parse_with(config_text, None, &ctx);
+            let cfg = diviora_dsp::parse_with(config_text, None, &diviora_dsp::portable::context(&plan, sr));
             (diviora_dsp::portable::stages_of(&cfg, plan.block), plan.process_channels)
         } else {
             // If:/Eval: are evaluated for this file's real sample rate and channel count; Device:

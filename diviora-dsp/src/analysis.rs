@@ -37,11 +37,15 @@ pub fn analyze(text: &str, sample_rate: u32, channels: usize, device: Option<&st
 /// 64..=65536).
 pub fn analyze_with(text: &str, sample_rate: u32, channels: usize, device: Option<&str>,
                     only_channel: Option<usize>, points: usize) -> Analysis {
-    let ctx = eqapo::Context { sample_rate, channels, device_name: device.unwrap_or("").to_string(), ..Default::default() };
+    let phone_plan = (device == Some("*")).then(|| crate::portable::plan(text, sample_rate, 2));
+    let ctx = match &phone_plan {
+        Some(p) => eqapo::Context { channels, ..crate::portable::context(p, sample_rate) },
+        None => eqapo::Context { sample_rate, channels, device_name: device.unwrap_or("").to_string(), ..Default::default() },
+    };
     let cfg = eqapo::parse_with(text, None, &ctx);
     // "*" = a phone (no device names): everything plus the first Device: block, as it plays.
     let stages = match device {
-        Some("*") => crate::portable::stages_of(&cfg, crate::portable::plan(text, sample_rate, 2).block),
+        Some("*") => crate::portable::stages_of(&cfg, phone_plan.as_ref().and_then(|p| p.block)),
         Some(d) if !d.is_empty() => cfg.stages_for_device(d),
         _ => cfg.stages_for_all_devices(),
     };

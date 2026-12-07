@@ -68,6 +68,12 @@ fn compose_apo_payload() -> String {
     } else {
         String::new()
     };
+    // The developer PC's speakers, so phones evaluate If:/Device: lines as this PC does
+    // (a comment: Equalizer APO and the Windows engine ignore it).
+    if cfg!(windows) && !payload.trim().is_empty() && !payload.contains("# DivioraTargetDevice:") {
+        let name = crate::playback::manager::default_output_name().replace(['\r', '\n'], " ");
+        payload = format!("# DivioraTargetDevice: {}\n{}", name, payload);
+    }
     let wm = watermark_state().lock().unwrap();
     if wm.active {
         if !payload.is_empty() && !payload.ends_with('\n') { payload.push('\n'); }
@@ -581,6 +587,8 @@ pub fn player_check() -> (Vec<String>, bool) {
     let plan = crate::playback::processed::phone_plan(&text, 48000, 2);
     out.push(format!("Device sections in the configuration: {}. Used on this phone: {}.", plan.blocks,
         match plan.block { Some(b) => format!("section {} (the one that changes the sound most)", b), None => "lines for all devices".into() }));
+    out.push(format!("Stages the phone runs: {}. Conditions (If:) evaluated for device: {}.", plan.stages,
+        if plan.device_name.is_empty() { "none (no device-specific conditions needed)".to_string() } else { format!("\"{}\" (named in the configuration)", plan.device_name) }));
     out.push(format!("Layout: {}", if plan.process_channels > 2 {
         "7.1 as on the PC, folded down to stereo (the configuration uses centre / surround / LFE channels)" } else { "stereo" }));
 
