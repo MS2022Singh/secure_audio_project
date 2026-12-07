@@ -9,7 +9,7 @@
         3. Copies DivioraAPO.dll to C:\Program Files\Diviora and registers it.
         4. Creates the locked config folder %ProgramData%\Diviora\apo
            (SYSTEM + Administrators full, Windows audio read-only, users no access).
-        5. Binds the APO to the default speakers' stream-effect slot ({d04e05a6-...},5).
+        5. Binds the APO to the default speakers' effect slot that Windows really loads (,7, ,6 or ,5, tested in turn).
         Then Windows audio is restarted (no reboot). If anything fails after the backup, it rolls back automatically.
     -Verify    Reads the status the APO writes from inside audiodg.exe and explains it.
     -Uninstall Restores the backed-up values, unregisters and removes the DLL.
@@ -94,6 +94,35 @@ function Restart-WindowsAudio {
         Say "  Could not restart the audio services: $($_.Exception.Message)" 'Yellow'
     }
     Ensure-AudioRunning
+}
+
+# Did Windows create Diviora for this endpoint? Restart audio, play a short quiet sound on
+# the default speakers (Windows builds the effect chain when a stream starts) and look
+# for Diviora's own "Initialize ... {endpoint}" event.
+function Test-DivioraLoaded([string]$endpointGuid) {
+    $events = Join-Path $ApoDir 'status\apo_events.txt'
+    Remove-Item $events -Force -ErrorAction SilentlyContinue
+    Restart-WindowsAudio
+    $wav = Join-Path $env:TEMP 'diviora_slot_test.wav'
+    $rate = 48000; $frames = [int]($rate * 1.5)
+    $ms = New-Object IO.MemoryStream; $w = New-Object IO.BinaryWriter($ms)
+    $w.Write([Text.Encoding]::ASCII.GetBytes('RIFF')); $w.Write([int](36 + $frames * 4)); $w.Write([Text.Encoding]::ASCII.GetBytes('WAVEfmt '))
+    $w.Write([int]16); $w.Write([int16]1); $w.Write([int16]2); $w.Write([int]$rate); $w.Write([int]($rate * 4)); $w.Write([int16]4); $w.Write([int16]16)
+    $w.Write([Text.Encoding]::ASCII.GetBytes('data')); $w.Write([int]($frames * 4))
+    for ($i = 0; $i -lt $frames; $i++) { $v = [int16](30 * [Math]::Sin(2 * [Math]::PI * 440 * $i / $rate)); $w.Write($v); $w.Write($v) }   # about -60 dB
+    $w.Flush(); [IO.File]::WriteAllBytes($wav, $ms.ToArray())
+    $id = $endpointGuid.Trim('{', '}')
+    for ($try = 0; $try -lt 3; $try++) {
+        try { (New-Object Media.SoundPlayer $wav).PlaySync() } catch { Start-Sleep -Seconds 2 }
+        for ($t = 0; $t -lt 6; $t++) {
+            Start-Sleep -Milliseconds 500
+            if ((Test-Path $events) -and (Select-String -Path $events -Pattern "Initialize.*$id" -Quiet)) {
+                Remove-Item $wav -Force -ErrorAction SilentlyContinue; return $true
+            }
+        }
+    }
+    Remove-Item $wav -Force -ErrorAction SilentlyContinue
+    return $false
 }
 
 function Install-SyncService {
@@ -289,10 +318,22 @@ try {
     Set-Sddl $ApoDir 'D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FR;;;LS)(A;OICI;FR;;;AC)(A;OICI;FR;;;S-1-15-2-2)(A;OICI;FR;;;S-1-5-80-2676549577-1911656217-2625096541-4178041876-1366760775)'
     Set-Sddl (Join-Path $ApoDir 'status') 'D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1301bf;;;LS)(A;OICI;0x1301bf;;;AC)(A;OICI;0x1301bf;;;S-1-15-2-2)(A;OICI;FR;;;BU)(A;OICI;0x1301bf;;;S-1-5-80-2676549577-1911656217-2625096541-4178041876-1366760775)(A;OICI;0x1301bf;;;S-1-5-33)'
 
-    Say '=== 5/5 Bind to the default speakers (post-mix slot, like Equalizer APO) ===' 'Cyan'
-    # Windows Audio must be running here: it is what reports the default speakers.
-    & (Join-Path $BuildDir 'injector_single_slot.exe')
-    if ($LASTEXITCODE -ne 0) { throw 'Binding failed (see the message above).' }
+    Say '=== 5/5 Bind to the default speakers (tested slot by slot, like Equalizer APO) ===' 'Cyan'
+    # Equalizer APO's Configurator tries the effect slots in turn and keeps the first one
+    # Windows actually loads (on some drivers only ,5/,6 work, on others ,7). Do the same:
+    # bind, restart audio, play a short quiet sound, and check Diviora reported this device.
+    $loadedSlot = $null
+    foreach ($slot in '7', '6', '5') {
+        & (Join-Path $BuildDir 'injector_single_slot.exe') --slot $slot
+        if ($LASTEXITCODE -ne 0) { throw 'Binding failed (see the message above).' }
+        if (Test-DivioraLoaded $guid) { $loadedSlot = $slot; break }
+        Say "  Windows did not load Diviora from slot ,$slot on this device; trying the next one." 'Yellow'
+    }
+    if ($loadedSlot) {
+        Say "  Windows loads Diviora from slot ,$loadedSlot on these speakers." 'Green'
+    } else {
+        Say '  Windows did not load Diviora from any slot during the test. Kept slot ,5; restart the PC once and run Verify.' 'Yellow'
+    }
     Install-SyncService
 }
 catch {

@@ -264,10 +264,11 @@ pub fn compare_with_eqapo() -> Result<serde_json::Value, String> {
 /// One-click, read-only diagnosis of why Windows audio does (not) pass through DivioraAPO.
 /// Contains no configuration values: device names, registry slot names, counters.
 #[tauri::command]
-pub fn audio_diagnosis() -> Result<String, String> {
+pub fn audio_diagnosis(app: tauri::AppHandle) -> Result<String, String> {
     require_developer()?;
+    let version = app.package_info().version.to_string();
     let mut out: Vec<String> = vec![format!("Diviora audio diagnosis  {}  (app {})",
-        chrono::Local::now().format("%Y-%m-%d %H:%M"), env!("CARGO_PKG_VERSION"))];
+        chrono::Local::now().format("%Y-%m-%d %H:%M"), version)];
     #[cfg(not(windows))]
     { out.push("Windows only.".into()); }
     #[cfg(windows)]
@@ -290,7 +291,6 @@ pub fn audio_diagnosis() -> Result<String, String> {
             let g = |n: &str| k.get_value::<String, _>(n).unwrap_or_default();
             out.push(format!("Windows: {} {} build {}", g("ProductName"), g("DisplayVersion"), g("CurrentBuild")));
         }
-        out.push(format!("Diviora app version: {}", env!("CARGO_PKG_VERSION")));
         out.push(format!("Default speakers (Windows): {}", crate::playback::manager::default_output_name()));
         let dll = std::path::Path::new(&std::env::var("ProgramFiles").unwrap_or_else(|_| "C:\\Program Files".into())).join("Diviora").join("DivioraAPO.dll");
         out.push(format!("DivioraAPO.dll installed: {}", dll.exists()));
@@ -323,7 +323,7 @@ pub fn audio_diagnosis() -> Result<String, String> {
                     if n.eq_ignore_ascii_case("{1da5d803-d492-4edd-8c23-e0c0ffee7f0e},5") {
                         sysfx = if t == "0" { "0 (enhancements ON)".into() } else { format!("{} (enhancements OFF)", t) };
                     }
-                    if n.starts_with("{d04e05a6-594b-4fb6-a80d-01af5eed7d1d}") || n.starts_with("{D04E05A6-594B-4FB6-A80D-01AF5EED7D1D}") {
+                    if n.to_lowercase().starts_with("{d04e05a6-594b-4fb6-a80d-01af5eed7d1d}") {
                         let slot = n.rsplit(',').next().unwrap_or("").to_string();
                         if t.to_uppercase().contains(&CLSID[1..37]) { has.push(slot.clone()); }
                         others += t.matches('{').count() - if t.to_uppercase().contains(&CLSID[1..37]) { 1 } else { 0 };
@@ -377,7 +377,7 @@ pub fn audio_diagnosis() -> Result<String, String> {
             Err(_) => out.push("Engine events: none yet (this engine version does not write them, or it has not been loaded since the update).".into()),
         }
         out.push(String::new());
-        out.push("How to read this: the default speakers should show \"Diviora in slots\" (,7, the post-mix slot Equalizer APO also uses) and enhancements ON; other devices should not list Diviora; \
+        out.push("How to read this: the default speakers should show \"Diviora in slots\" (,5, ,6 or ,7: Repair tests which one Windows loads, like Equalizer APO) and enhancements ON; other devices should not list Diviora; \
                   the status should show process_calls rising while music plays. instances > 0 with locked = 0 means Windows created \
                   Diviora but never connected it to a playing stream.".into());
     }

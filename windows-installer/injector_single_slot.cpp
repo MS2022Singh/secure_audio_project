@@ -302,16 +302,16 @@ static void CleanOtherEndpoints(const std::wstring& target) {
     }
 }
 
-static int Bind() {
-    std::wcout << L"=== Diviora binder (Equalizer APO method: post-mix effect slot ,7) ===" << std::endl;
+static int Bind(const std::wstring& slot) {
+    std::wcout << L"=== Diviora binder (Equalizer APO method, slot ," << slot << L") ===" << std::endl;
     std::wstring guid, name;
     if (!GetDefaultEndpoint(guid, name)) {
         std::wcerr << L"[-] Could not get default render endpoint (is the Windows Audio service running?). No changes made." << std::endl;
         return 1;
     }
     std::wstring sub = FxSubKey(guid);
-    const std::wstring efxName = std::wstring(kFxPropsRoot) + L",7";
-    const std::wstring efxModes = L"{D3993A3F-99C2-4402-B5EC-A92A0367664B},7";
+    const std::wstring efxName = std::wstring(kFxPropsRoot) + L"," + slot;
+    const std::wstring efxModes = L"{D3993A3F-99C2-4402-B5EC-A92A0367664B}," + slot;
     static const wchar_t* kDefaultMode = L"{C18E2F7E-933D-4965-B7D1-1EEF228D2AF3}";
 
     AccessGuard guard;
@@ -321,9 +321,10 @@ static int Bind() {
         std::wcerr << L"[-] Cannot open FxProperties for writing (err=" << rc << L"). No changes made." << std::endl;
         return 1;
     }
-    // Same as Equalizer APO 1.4.2 (INSTALL_SFX_EFX, post-mix): its CLSID goes into the
-    // single endpoint-effect slot ,7; the composite lists ,13/,14/,15 are left as the
-    // driver made them (Windows did not create Diviora from the composite list).
+    // Same as Equalizer APO 1.4.2: its CLSID goes into one single effect slot
+    // (,5 pre-mix SFX, ,6 post-mix MFX or ,7 post-mix EFX; the installer tries them in turn,
+    // like Equalizer APO's device test). The composite lists ,13/,14/,15 are left as the
+    // driver made them. Diviora is removed from every other slot, so it runs only once.
     StripDiviora(k, efxName);
     LONG r1 = RegSetValueExW(k, efxName.c_str(), 0, REG_SZ, (const BYTE*)kDivioraClsid, (DWORD)((wcslen(kDivioraClsid) + 1) * sizeof(wchar_t)));
     LONG r2 = ERROR_SUCCESS;
@@ -342,7 +343,7 @@ static int Bind() {
         std::wcerr << L"[-] Value write failed (r1=" << r1 << L" r2=" << r2 << L" r3=" << r3 << L")." << std::endl;
         return 1;
     }
-    std::wcout << L"[+] Bound (post-mix slot ,7) to: " << name << L" [" << guid << L"]" << std::endl;
+    std::wcout << L"[+] Bound (slot ," << slot << L") to: " << name << L" [" << guid << L"]" << std::endl;
     CleanOtherEndpoints(guid);
     std::wcout << L"[+] Original registry permissions restored." << std::endl;
     return 0;
@@ -362,9 +363,11 @@ int wmain(int argc, wchar_t** argv) {
     } else if (mode == L"--write" && argc >= 5) {
         rc = WriteOne(argv[2], argv[3], argv[4], argc > 5 ? argv[5] : L"");
     } else if (mode.empty()) {
-        rc = Bind();
+        rc = Bind(L"7");
+    } else if (mode == L"--slot" && argc > 2 && (std::wstring(argv[2]) == L"5" || std::wstring(argv[2]) == L"6" || std::wstring(argv[2]) == L"7")) {
+        rc = Bind(argv[2]);
     } else {
-        std::wcerr << L"usage: injector_single_slot.exe [--print-guid | --dump [guid] | --write <guid> <name> <sz|msz|dword|delete> [data]]" << std::endl;
+        std::wcerr << L"usage: injector_single_slot.exe [--slot 5|6|7 | --print-guid | --dump [guid] | --write <guid> <name> <sz|msz|dword|delete> [data]]" << std::endl;
     }
     CoUninitialize();
     return rc;
