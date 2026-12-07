@@ -456,6 +456,13 @@
                         </div>
                     </div>
 
+                    <div class="analysis-box" style="margin-top: 14px; padding: 10px 12px;">
+                        <div style="display:flex; justify-content: space-between; font-size: 12px; color: var(--text-muted); margin-bottom: 6px;">
+                            <span>Frequency response <span id="lblGraphChannel"></span></span><span id="lblGraphRange"></span>
+                        </div>
+                        <svg id="svgResponse" viewBox="0 0 800 260" preserveAspectRatio="none" style="width: 100%; height: 220px; display: block;"></svg>
+                    </div>
+
                     <!-- CONCISE ACTION BUTTONS (APPLY & DISABLE) -->
                     <div style="display: flex; gap: 10px; margin-top: 14px;">
                         <button class="btn-green" id="btnApplyAnalysisSettings">Apply Matrix</button>
@@ -638,7 +645,15 @@
     </div>
 
     <script>
+        // Commands that change what is processed: the analysis panel follows them.
+        const CONFIG_CHANGING = new Set(['upload_apo_profile', 'toggle_watermark', 'set_watermark_params', 'set_watermark_time_frame',
+            'upload_signature', 'clear_watermark_signature', 'enforce_global_hardware_apo']);
         async function invokeCmd(command, args = {}) {
+            const r = await invokeRaw0(command, args);
+            if (CONFIG_CHANGING.has(command) && typeof scheduleAnalysis === 'function') scheduleAnalysis();
+            return r;
+        }
+        async function invokeRaw0(command, args) {
             if (window.__TAURI__ && window.__TAURI__.core && typeof window.__TAURI__.core.invoke === 'function') {
                 return await window.__TAURI__.core.invoke(command, args);
             } else if (window.__TAURI_INTERNALS__ && typeof window.__TAURI_INTERNALS__.invoke === 'function') {
@@ -738,25 +753,75 @@
                 source: document.getElementById('selStartFrom').value === 'master_matrix.txt' ? 'applied' : 'uploaded',
             };
         }
-        ['selChannelConfig', 'selChannelSelect', 'selStartFrom', 'selDetectedDevices', 'numResolution', 'txtCustomChannelArray'].forEach(id =>
-            document.getElementById(id).addEventListener('change', () => { if (isMasterAuthenticated) updateDynamicEstimatedProperties(); }));
+        ['selChannelConfig', 'selChannelSelect', 'selStartFrom', 'selDetectedDevices', 'numResolution', 'txtCustomChannelArray'].forEach(id => {
+            document.getElementById(id).addEventListener('change', scheduleAnalysis);
+            document.getElementById(id).addEventListener('input', scheduleAnalysis);
+        });
 
         // Estimated properties, measured by the backend on the uploaded configuration
         // (peak gain of the filter chain, added latency, compile time, CPU per core).
+        // Analysis panel: estimated properties plus the frequency-response graph, refreshed on
+        // every setting change and whenever the configuration changes.
+        function drawResponse(curve) {
+            const svg = document.getElementById('svgResponse');
+            const W = 800, H = 260, fMin = 10, fMax = 20000;
+            const x = f => Math.log(f / fMin) / Math.log(fMax / fMin) * W;
+            let lo = -12, hi = 12;
+            for (const [, d] of curve) { lo = Math.min(lo, Math.floor((d - 3) / 6) * 6); hi = Math.max(hi, Math.ceil((d + 3) / 6) * 6); }
+            lo = Math.max(lo, -60); hi = Math.min(hi, 60);
+            const y = d => H - (Math.min(Math.max(d, lo), hi) - lo) / (hi - lo) * H;
+            let g = '';
+            for (const f of [20, 50, 100, 200, 500, 1000, 2000, 5000, 10000]) {
+                g += `<line x1="${x(f)}" y1="0" x2="${x(f)}" y2="${H}" stroke="rgba(255,255,255,0.07)"/>` +
+                     `<text x="${x(f) + 3}" y="${H - 4}" fill="#7c8296" font-size="11">${f >= 1000 ? f / 1000 + 'k' : f}</text>`;
+            }
+            const step = (hi - lo) > 48 ? 12 : 6;
+            for (let d = Math.ceil(lo / step) * step; d <= hi; d += step) {
+                g += `<line x1="0" y1="${y(d)}" x2="${W}" y2="${y(d)}" stroke="${d === 0 ? 'rgba(255,255,255,0.25)' : 'rgba(255,255,255,0.07)'}"/>` +
+                     `<text x="4" y="${y(d) - 3}" fill="#7c8296" font-size="11">${d > 0 ? '+' : ''}${d} dB</text>`;
+            }
+            if (curve.length) {
+                const pts = curve.filter(([f]) => f >= fMin && f <= fMax).map(([f, d]) => `${x(f).toFixed(1)},${y(d).toFixed(1)}`).join(' ');
+                g += `<polyline points="${pts}" fill="none" stroke="var(--primary-green)" stroke-width="2.2" vector-effect="non-scaling-stroke"/>`;
+            }
+            svg.innerHTML = g;
+            document.getElementById('lblGraphRange').innerText = `${lo} to +${hi} dB`;
+        }
+        let analysisTimer = null;
+        function scheduleAnalysis() {
+            clearTimeout(analysisTimer);
+            analysisTimer = setTimeout(() => { if (isMasterAuthenticated) updateDynamicEstimatedProperties(); }, 250);
+        }
         async function updateDynamicEstimatedProperties() {
+            const note = document.getElementById('lblAnalysisNote');
             try {
                 const a = await invokeCmd('analyze_apo_profile', analysisOptions());
                 document.getElementById('valPeakGain').innerText = `${a.peak_gain_db.toFixed(1)} dB` + (a.stages ? ` (at ${Math.round(a.peak_freq_hz)} Hz)` : '');
                 document.getElementById('valLatency').innerText = `${a.latency_ms.toFixed(1)} ms (${(a.latency_ms / 1000).toFixed(2)} s.)`;
                 document.getElementById('valInitTime').innerText = `${a.init_ms.toFixed(1)} ms`;
                 document.getElementById('valCpuUsage').innerText = `${a.cpu_percent.toFixed(2)} % (one core)`;
+                drawResponse(a.curve || []);
+                const chSel = document.getElementById('selChannelSelect').value;
+                document.getElementById('lblGraphChannel').innerText = a.stages ? `· channel ${chSel}` : '';
+                note.style.color = "var(--text-muted)";
+                note.innerText = !a.has_config
+                    ? (document.getElementById('selStartFrom').value === 'master_matrix.txt'
+                        ? "Nothing is applied (equalizer disabled and watermark off): flat response."
+                        : "No configuration uploaded yet: upload one in section 01 to see its response.")
+                    : `${a.stages} processing stage(s) for the selected device, layout and channel.`
+                      + (a.skipped_device_stages ? ` ${a.skipped_device_stages} stage(s) belong to other Device: blocks and are not shown — pick that device above.` : '')
+                      + (a.warnings.length ? ` ${a.warnings.length} line(s) ignored or not converted (see the list under the upload box).` : '');
                 return a;
-            } catch (e) { return null; }
+            } catch (e) {
+                note.innerText = "Analysis not available: " + e;
+                note.style.color = "var(--error-red)";
+                return null;
+            }
         }
 
         // Auto-Detect Hardware Devices on Launch
         window.addEventListener('DOMContentLoaded', async () => {
-            updateDynamicEstimatedProperties();
+            // (analysis runs once the developer has unlocked)
             try {
                 const devs = await invokeCmd('detect_audio_hardware_devices');
                 const sel = document.getElementById('selDetectedDevices');

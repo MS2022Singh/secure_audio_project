@@ -19,6 +19,11 @@ pub struct Analysis {
     pub cpu_percent: f64,
     pub stages: usize,
     pub warnings: Vec<String>,
+    /// Frequency response for the analysed channel(s): (Hz, dB), at most 512 points
+    /// (the highest of the selected channels at each frequency).
+    pub curve: Vec<(f64, f64)>,
+    /// Stages of `Device:` blocks that do not apply to the analysed device.
+    pub skipped_device_stages: usize,
 }
 
 /// Analyse configuration text for a given output format.
@@ -34,16 +39,21 @@ pub fn analyze_with(text: &str, sample_rate: u32, channels: usize, device: Optio
                     only_channel: Option<usize>, points: usize) -> Analysis {
     let ctx = eqapo::Context { sample_rate, channels, device_name: device.unwrap_or("").to_string(), ..Default::default() };
     let cfg = eqapo::parse_with(text, None, &ctx);
+    // "*" = a phone (no device names): everything plus the first Device: block, as it plays.
     let stages = match device {
+        Some("*") => cfg.stages_for_portable(),
         Some(d) if !d.is_empty() => cfg.stages_for_device(d),
         _ => cfg.stages_for_all_devices(),
     };
+    let skipped_device_stages = cfg.stages.len().saturating_sub(stages.len());
     let sr = sample_rate.max(8000) as f64;
     let ch = channels.clamp(1, 8);
 
     // Peak gain: sum of per-channel stage responses on a log frequency grid.
     let (mut peak, mut peak_f) = (f64::NEG_INFINITY, 1000.0);
     let points = points.clamp(64, 65536);
+    let keep_every = (points / 512).max(1);
+    let mut curve = Vec::with_capacity(512);
     let chans: Vec<usize> = match only_channel {
         Some(c) if c < ch => vec![c],
         _ => (0..ch).collect(),
@@ -53,6 +63,7 @@ pub fn analyze_with(text: &str, sample_rate: u32, channels: usize, device: Optio
         if f >= sr * 0.49 {
             break;
         }
+        let mut point_max = f64::NEG_INFINITY;
         for &c in &chans {
             let mut db = 0.0;
             for s in &stages {
@@ -81,6 +92,10 @@ pub fn analyze_with(text: &str, sample_rate: u32, channels: usize, device: Optio
                 peak = db;
                 peak_f = f;
             }
+            point_max = point_max.max(db);
+        }
+        if i % keep_every == 0 && point_max.is_finite() {
+            curve.push((f, point_max));
         }
     }
     if !peak.is_finite() {
@@ -113,6 +128,8 @@ pub fn analyze_with(text: &str, sample_rate: u32, channels: usize, device: Optio
         cpu_percent,
         stages: stages.len(),
         warnings: cfg.warnings.iter().map(|w| w.to_string()).collect(),
+        curve,
+        skipped_device_stages,
     }
 }
 

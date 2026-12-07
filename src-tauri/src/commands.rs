@@ -774,12 +774,14 @@ pub fn analyze_apo_profile(sample_rate: Option<u32>, channels: Option<u32>, devi
         STAGED_PROFILE.lock().unwrap().clone().unwrap_or_default()
     };
     // Device names in the list carry " (Default)"; config Device: lines match the plain name.
-    let dev = device.map(|d| d.trim_end_matches(" (Default)").to_string());
+    let dev = if cfg!(target_os = "android") { Some("*".to_string()) } else { device.map(|d| d.trim_end_matches(" (Default)").to_string()) };
     let a = diviora_dsp::analysis::analyze_with(&text, sample_rate.unwrap_or(48000), channels.unwrap_or(2) as usize,
         dev.as_deref(), only_channel.map(|c| c as usize), points.unwrap_or(400) as usize);
     Ok(serde_json::json!({
         "peak_gain_db": a.peak_gain_db, "peak_freq_hz": a.peak_freq_hz, "latency_ms": a.latency_ms,
-        "init_ms": a.init_ms, "cpu_percent": a.cpu_percent, "stages": a.stages, "warnings": a.warnings
+        "init_ms": a.init_ms, "cpu_percent": a.cpu_percent, "stages": a.stages, "warnings": a.warnings,
+        "curve": a.curve, "skipped_device_stages": a.skipped_device_stages,
+        "has_config": !text.trim().is_empty(),
     }))
 }
 
