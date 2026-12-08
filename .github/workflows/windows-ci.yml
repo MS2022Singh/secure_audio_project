@@ -299,6 +299,14 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
         run: |
+          # Never delete the current downloads unless a new release can be created: probe first.
+          if PROBE=$(gh api -X POST "repos/$REPO/releases" -f tag_name="publish-probe-${{ github.run_number }}" -f name="probe" -F draft=true -q .id 2>probe.err); then
+            gh api -X DELETE "repos/$REPO/releases/$PROBE" || true
+          else
+            cat probe.err
+            echo "::error::GitHub refused to create releases with the workflow token, so the existing downloads were left untouched. Fix: repository Settings -> Actions -> General -> Workflow permissions -> 'Read and write permissions' -> Save, then re-run this job."
+            exit 1
+          fi
           # Rollback: keep the build being replaced as "previous-build" (only one, no clutter).
           NEW_V="0.3.${{ github.run_number }}"
           if gh release download test-build --repo "$REPO" -D prev 2>/dev/null && [ -f prev/latest.json ]; then

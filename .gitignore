@@ -26,3 +26,6 @@ __pycache__/
 backend/test-secrets.json
 backend/test-licences.db
 src-tauri/tauri.ci.json
+
+# Files tests create when client_dir() resolves a Windows path on Linux
+C:*
