@@ -416,12 +416,22 @@
                     <textarea id="txtConvLinks" rows="3" placeholder="Direct media links (https://…), one per line" style="width: 100%; box-sizing: border-box; margin-top: 10px;"></textarea>
                     <div style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 10px;">
                         <select id="selConvOutput">
-                            <option value="audio">Processed audio (WAV)</option>
-                            <option value="video">Processed video (WebM, recorded in real time) + audio</option>
+                            <option value="mp3">Processed audio (MP3, 320 kbps)</option>
+                            <option value="audio">Processed audio (WAV, lossless)</option>
+                            <option value="mp4">Processed video (MP4, recorded in real time) + MP3</option>
+                            <option value="video">Processed video (WebM, recorded in real time) + WAV</option>
                         </select>
                         <button class="btn-outline-green" id="btnConvStart">▶ Convert</button>
                     </div>
                     <div id="lblConvStatus" style="font-size: 12.5px; color: var(--text-muted); margin-top: 10px; white-space: pre-wrap;"></div>
+                    <h4 style="margin: 18px 0 6px 0;">⏺ Screen recorder (like OBS)</h4>
+                    <p style="font-size: 12.5px; color: var(--text-muted); margin: 0 0 10px 0;" id="lblRecHint">Records a screen, window or browser tab with the computer's sound, for anything you can play (also streaming sites), as MP4 (or WebM) plus an MP3 of the sound. On this PC the sound already passes through the Diviora engine, so the recording carries your configuration and watermark. Record only what you have the right to.</p>
+                    <div style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center;">
+                        <button class="btn-outline-green" id="btnRecStart">⏺ Start recording</button>
+                        <button class="btn-outline-green" id="btnRecStop" disabled>⏹ Stop and save</button>
+                        <label style="font-size: 12.5px;"><input type="checkbox" id="chkRecMp3" checked> also save MP3 of the sound</label>
+                    </div>
+                    <div id="lblRecStatus" style="font-size: 12.5px; color: var(--text-muted); margin-top: 10px; white-space: pre-wrap;"></div>
                 </div>
 
                 <div class="section-title" id="secAnalysis"><span class="num">02</span> Device &amp; analysis</div>
@@ -1472,7 +1482,18 @@
 
         // Developer: record a video with its processed sound (r = export_processed_media result
         // with audio_wav_b64) in real time, as WebM. Returns the saved path.
-        async function recordProcessedVideo(file, url, r, progress) {
+        // MP4 when this WebView can record it (Windows Edge WebView2 and recent Android WebView),
+        // else WebM.
+        function pickVideoMime(preferMp4) {
+            if (typeof MediaRecorder === 'undefined') return { mime: '', ext: 'webm' };
+            const mp4 = ['video/mp4;codecs=avc1.42E01F,mp4a.40.2', 'video/mp4;codecs=avc1,mp4a', 'video/mp4'];
+            const webm = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
+            for (const m of (preferMp4 ? [...mp4, ...webm] : webm)) {
+                if (MediaRecorder.isTypeSupported(m)) return { mime: m, ext: m.startsWith('video/mp4') ? 'mp4' : 'webm' };
+            }
+            return { mime: '', ext: 'webm' };
+        }
+        async function recordProcessedVideo(file, url, r, progress, preferMp4) {
             if (typeof MediaRecorder === 'undefined') throw new Error('recording video is not supported on this device (use processed audio)');
             let ctx = null, v2 = null, objUrl = null;
             try {
@@ -1491,7 +1512,7 @@
                     const vtrack = vs.getVideoTracks()[0];
                     if (!vtrack) throw new Error('no picture in this file: use Download processed audio');
                     const stream = new MediaStream([vtrack, ...dest.stream.getAudioTracks()]);
-                    const mime = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'].find(m => MediaRecorder.isTypeSupported(m)) || '';
+                    const { mime, ext } = pickVideoMime(!!preferMp4);
                     const rec = new MediaRecorder(stream, mime ? { mimeType: mime, videoBitsPerSecond: 4000000 } : {});
                     const chunks = [];
                     rec.ondataavailable = (ev) => { if (ev.data && ev.data.size) chunks.push(ev.data); };
@@ -1505,9 +1526,9 @@
                     clearInterval(tick);
                     rec.stop(); await done;
                     progress('⏳ Saving…');
-                    const blob = new Blob(chunks, { type: 'video/webm' });
-                    const path = await invokeCmd('save_processed_video', { stem: r.stem, dataB64: bytesToB64(await blob.arrayBuffer()) });
-                    return path;
+                    const blob = new Blob(chunks, { type: mime || 'video/webm' });
+                    const path = await invokeCmd('save_processed_video', { stem: r.stem, dataB64: bytesToB64(await blob.arrayBuffer()), ext });
+                    return (preferMp4 && ext !== 'mp4') ? path + ' (MP4 recording is not supported by this WebView: saved as WebM)' : path;
             } finally {
                 if (ctx) ctx.close().catch(() => {});
                 if (v2) { v2.pause(); v2.remove(); }
@@ -1532,7 +1553,9 @@
                 if (bad.length) { alert("Only https:// links: " + bad.join(', ')); return; }
                 const jobs = [...convFiles.map(f => ({ file: f, name: f.name })), ...links.map(u => ({ url: u, name: u }))];
                 if (!jobs.length) { alert("Add files or paste links first."); return; }
-                const video = document.getElementById('selConvOutput').value === 'video';
+                const out = document.getElementById('selConvOutput').value;
+                const video = out === 'mp4' || out === 'video';
+                const format = (out === 'mp3' || out === 'mp4') ? 'mp3' : 'wav';
                 btn.disabled = true;
                 const results = [];
                 const show = (cur) => { lbl.innerText = results.join('\n') + (cur ? (results.length ? '\n' : '') + cur : ''); };
@@ -1542,11 +1565,11 @@
                     try {
                         show(head + '⏳ processing (configuration + watermark)…');
                         const r = j.file
-                            ? await invokeCmd('export_processed_media', { name: j.file.name, dataB64: bytesToB64(await j.file.arrayBuffer()), wantAudio: video })
-                            : await invokeCmd('export_processed_media', { name: 'link', url: j.url, wantAudio: video });
+                            ? await invokeCmd('export_processed_media', { name: j.file.name, dataB64: bytesToB64(await j.file.arrayBuffer()), wantAudio: video, format })
+                            : await invokeCmd('export_processed_media', { name: 'link', url: j.url, wantAudio: video, format });
                         let line = head + '✔ audio: ' + r.path + ' (' + r.summary + ')';
                         if (video) {
-                            try { line += '\n    ✔ video: ' + await recordProcessedVideo(j.file || null, j.url || null, r, (t) => show(head + t)); }
+                            try { line += '\n    ✔ video: ' + await recordProcessedVideo(j.file || null, j.url || null, r, (t) => show(head + t), out === 'mp4'); }
                             catch (err) { line += '\n    ✖ video: ' + (err && err.message ? err.message : err); }
                         }
                         results.push(line);
@@ -1558,6 +1581,78 @@
                 lbl.innerText = results.join('\n') + '\nDone.';
                 btn.disabled = false;
             });
+
+            // Screen recorder: the system's own screen / window / tab picker, with system sound.
+            let rec = null, recStream = null, recPick = null, recStart = 0, recTick = null;
+            let recStem = '', recPath = '', recFirst = true, recError = '', recQueue = Promise.resolve();
+            const recLbl = document.getElementById('lblRecStatus');
+            const startBtn = document.getElementById('btnRecStart'), stopBtn = document.getElementById('btnRecStop');
+            function applyRecHint() {
+            if (document.body.classList.contains('mobile') || !(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia)) {
+                document.getElementById('lblRecHint').innerText = "Phones: use the phone's own screen recorder (Quick settings → Screen recorder, sound: Media), then add the recording to the Converter above: it applies your configuration and watermark and saves MP3 / MP4.";
+                startBtn.style.display = 'none'; stopBtn.style.display = 'none';
+                document.getElementById('chkRecMp3').parentElement.style.display = 'none';
+            }
+            }
+            applyRecHint();
+            window.addEventListener('DOMContentLoaded', () => setTimeout(applyRecHint, 2000));
+            startBtn.addEventListener('click', async () => {
+                try {
+                    try { const st = await invokeCmd('media_processing_status'); if (!st.processed) recLbl.innerText = "⚠ The Diviora engine is not processing the current speakers: the recording's sound will be unprocessed (the MP3 is processed afterwards)."; } catch (e) {}
+                    recStream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 30 }, audio: true, systemAudio: 'include', selfBrowserSurface: 'include' });
+                    if (!recStream.getAudioTracks().length) recLbl.innerText = "⚠ No sound is being recorded: in the picker, tick \"Share system audio\" (or \"Share tab audio\").";
+                    recPick = pickVideoMime(true);
+                    rec = new MediaRecorder(recStream, recPick.mime ? { mimeType: recPick.mime, videoBitsPerSecond: 6000000 } : {});
+                    recStem = 'Recording ' + new Date().toISOString().slice(0, 19).replace(/[T:]/g, '-');
+                    recPath = ''; recFirst = true; recError = '';
+                    // Each second's piece goes to the file on disk right away, in order.
+                    rec.ondataavailable = (ev) => {
+                        if (!ev.data || !ev.data.size) return;
+                        const part = ev.data;
+                        recQueue = recQueue.then(async () => {
+                            try {
+                                recPath = await invokeCmd('recording_append', { stem: recStem, ext: recPick.ext, dataB64: bytesToB64(await part.arrayBuffer()), first: recFirst });
+                                recFirst = false;
+                            } catch (err) { recError = String(err); }
+                        });
+                    };
+                    rec.onstop = saveRecording;
+                    recStream.getVideoTracks()[0].addEventListener('ended', () => { if (rec && rec.state !== 'inactive') rec.stop(); });
+                    rec.start(1000);
+                    recStart = Date.now();
+                    recTick = setInterval(() => { recLbl.innerText = `⏺ Recording… ${Math.floor((Date.now() - recStart) / 1000)} s (${recPick.ext.toUpperCase()})`; }, 500);
+                    startBtn.disabled = true; stopBtn.disabled = false;
+                } catch (err) {
+                    recLbl.innerText = "✖ Could not start recording: " + (err && err.message ? err.message : err);
+                }
+            });
+            stopBtn.addEventListener('click', () => { if (rec && rec.state !== 'inactive') rec.stop(); });
+            async function saveRecording() {
+                clearInterval(recTick);
+                if (recStream) recStream.getTracks().forEach(t => t.stop());
+                stopBtn.disabled = true;
+                try {
+                    recLbl.innerText = '⏳ Saving the recording…';
+                    await recQueue;
+                    if (recError || !recPath) throw new Error(recError || 'nothing was recorded');
+                    let msg = '✔ Video: ' + recPath;
+                    if (document.getElementById('chkRecMp3').checked) {
+                        recLbl.innerText = msg + '\n⏳ Making the MP3…';
+                        try {
+                            const r = await invokeCmd('export_processed_media', { name: recStem, recordingPath: recPath, format: 'mp3', recorded: true });
+                            msg += '\n✔ MP3: ' + r.path + ' (' + r.summary + ')';
+                        } catch (err) {
+                            msg += '\n✖ MP3: ' + err + (recPick.ext === 'webm' ? ' (WebM sound cannot be read here; MP4 recordings can)' : '');
+                        }
+                    }
+                    recLbl.innerText = msg;
+                } catch (err) {
+                    recLbl.innerText = '✖ Saving failed: ' + err;
+                } finally {
+                    rec = null; recStream = null;
+                    startBtn.disabled = false;
+                }
+            }
         })();
 
         // VIDEO & URL PLAYER. Windows: the system-wide Diviora engine processes all sound, so the
@@ -1667,7 +1762,7 @@
                 btn.disabled = true;
                 try {
                     const r = await processedMedia(true);
-                    const path = await recordProcessedVideo(mediaFile, mediaUrl, r, (t) => { exportLbl.innerText = t; });
+                    const path = await recordProcessedVideo(mediaFile, mediaUrl, r, (t) => { exportLbl.innerText = t; }, true);
                     exportLbl.innerText = '';
                     alert("Processed video saved:\n" + path + "\nProcessed audio also saved:\n" + r.path);
                 } catch (err) {

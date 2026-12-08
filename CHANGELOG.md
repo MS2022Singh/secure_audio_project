@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased — MP3 / MP4 and a screen recorder
+
+- Converter: processed audio as MP3 (320 kbps; the watermark is checked in the MP3 and the result reported) or WAV; processed video as MP4 (where the WebView can record MP4, else WebM) plus MP3, or WebM plus WAV. MP3 encoding is pure Rust (rusty_mp3, Apache-2.0): no GPL/LGPL code added.
+- Screen recorder (PC, developer panel): records a screen, window or tab with system sound, written to disk while recording, plus an MP3 of the sound. On a PC whose speakers run the Diviora engine the sound already carries the configuration and watermark, so it is not processed twice. Phones: use the phone's screen recorder and then the Converter.
+- Video exports in the media player also prefer MP4.
+
 ## Unreleased — phone headroom, restored lock state, converter
 
 - Phone player: plays 6 dB below full scale (with or without a configuration), so a configuration's boost is heard as on the PC instead of being cut off at full scale by the safety limit. The diagnosis says so.

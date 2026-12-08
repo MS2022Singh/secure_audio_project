@@ -1684,10 +1684,18 @@ fn save_export(file_name: &str, bytes: &[u8]) -> Result<PathBuf, String> {
 /// access to the sound). Returns where it was saved, plus the processed sound as a 16-bit
 /// WAV (base64) when `want_audio` is set, so the page can build a processed video from it.
 #[tauri::command]
-pub async fn export_processed_media(name: String, data_b64: Option<String>, url: Option<String>, want_audio: Option<bool>) -> Result<serde_json::Value, String> {
+pub async fn export_processed_media(name: String, data_b64: Option<String>, url: Option<String>, want_audio: Option<bool>,
+                                    format: Option<String>, recorded: Option<bool>, recording_path: Option<String>) -> Result<serde_json::Value, String> {
     require_developer()?;
     tauri::async_runtime::spawn_blocking(move || {
         let (bytes, label) = match (data_b64, url) {
+            (None, None) if recording_path.is_some() => {
+                // Only a recording this app saved (not any file on the PC).
+                let p = PathBuf::from(recording_path.unwrap_or_default());
+                let ok = RECORDINGS.lock().unwrap().iter().any(|r| r == &p);
+                if !ok { return Err("Unknown recording.".into()); }
+                (fs::read(&p).map_err(|e| e.to_string())?, p.file_name().map(|n| n.to_string_lossy().replace("_DIVIORA_PROCESSED", "")).unwrap_or_default())
+            }
             (Some(d), _) => (diviora_dsp::watermark::base64_decode(&d).ok_or("The file could not be transferred.")?, name.clone()),
             (None, Some(u)) => {
                 let u = u.trim().to_string();
@@ -1703,7 +1711,10 @@ pub async fn export_processed_media(name: String, data_b64: Option<String>, url:
             _ => return Err("Open a file or paste a link first.".into()),
         };
         let (original, sr, ch) = decode_media_bytes(bytes)?;
-        let payload = effective_config().unwrap_or_default();
+        // A screen recording on a PC whose Windows audio runs the Diviora engine already has
+        // the configuration and watermark in its sound: it is not processed a second time.
+        let already = recorded.unwrap_or(false) && system_engine_handles_output();
+        let payload = if already { String::new() } else { effective_config().unwrap_or_default() };
         // A boost on music that is already at full scale would be cut off (distortion): then
         // process again with 6 dB of headroom, as the Windows volume gives on the PC.
         let at_full = |v: &[f32]| v.iter().filter(|x| x.abs() >= 0.999).count();
@@ -1716,13 +1727,30 @@ pub async fn export_processed_media(name: String, data_b64: Option<String>, url:
             headroom = true;
         }
         drop(original);
-        let wav = diviora_dsp::analysis::wav_f32(&samples, sr, ch);
-        let out = save_export(&format!("{}_DIVIORA_PROCESSED.wav", safe_stem(&label)), &wav)?;
+        let mp3 = format.as_deref().map(|f| f.eq_ignore_ascii_case("mp3")).unwrap_or(false);
+        let mut wm_note = String::new();
+        let out = if mp3 {
+            let bytes = mp3_bytes(&samples, sr, ch)?;
+            // MP3 drops faint high sounds: check that the watermark is still in the file.
+            if let Some(w) = diviora_dsp::eqapo::parse(&payload, None).stages.into_iter().find_map(|(_, s)| match s {
+                diviora_dsp::eqapo::Stage::Watermark(w) => Some(w), _ => None }) {
+                if let Some((dec, dsr)) = mp3_decode_mono(&bytes) {
+                    let d = diviora_dsp::watermark::detect_spec(&dec, dsr, &w);
+                    wm_note = if d.found { format!(", watermark verified in the MP3 (score {:.2})", d.score) }
+                              else { format!(", ✖ watermark not detected in the MP3 (score {:.2}; use WAV, or a longer clip)", d.score) };
+                }
+            }
+            save_export(&format!("{}_DIVIORA_PROCESSED.mp3", safe_stem(&label)), &bytes)?
+        } else {
+            let wav = diviora_dsp::analysis::wav_f32(&samples, sr, ch);
+            save_export(&format!("{}_DIVIORA_PROCESSED.wav", safe_stem(&label)), &wav)?
+        };
         let audio = if want_audio.unwrap_or(false) { Some(diviora_client::seal::b64(&wav_i16(&samples, sr, ch))) } else { None };
         Ok(serde_json::json!({
             "path": out.display().to_string(),
-            "summary": format!("{} stage(s) applied{}{}, {:.1} s, {} Hz, {} ch", stages,
-                if payload.contains("DivioraWatermark:") { ", watermark embedded" } else { "" },
+            "summary": format!("{}{}{}{}, {:.1} s, {} Hz, {} ch",
+                if already { "recorded through the Diviora engine in Windows audio (configuration and watermark already in the sound)".to_string() } else { format!("{} stage(s) applied", stages) },
+                if payload.contains("DivioraWatermark:") { ", watermark embedded" } else { "" }, wm_note,
                 if headroom { ", 6 dB headroom so the boost is not cut off" } else { "" },
                 samples.len() as f64 / (sr as f64 * ch as f64), sr, ch),
             "audio_wav_b64": audio,
@@ -1731,12 +1759,76 @@ pub async fn export_processed_media(name: String, data_b64: Option<String>, url:
     }).await.map_err(|e| e.to_string())?
 }
 
-/// Developer only: save a processed video recorded by the page (WebM, base64).
+/// Developer only: save a processed video recorded by the page (MP4 or WebM, base64).
 #[tauri::command]
-pub fn save_processed_video(stem: String, data_b64: String) -> Result<String, String> {
+pub fn save_processed_video(stem: String, data_b64: String, ext: Option<String>) -> Result<String, String> {
     require_developer()?;
     let bytes = diviora_dsp::watermark::base64_decode(&data_b64).ok_or("The video could not be transferred.")?;
-    Ok(save_export(&format!("{}_DIVIORA_PROCESSED.webm", safe_stem(&stem)), &bytes)?.display().to_string())
+    let ext = match ext.as_deref() { Some(e) if e.eq_ignore_ascii_case("mp4") => "mp4", _ => "webm" };
+    Ok(save_export(&format!("{}_DIVIORA_PROCESSED.{}", safe_stem(&stem), ext), &bytes)?.display().to_string())
+}
+
+/// Screen recordings saved by this app in this session (the only files the MP3 step may read).
+static RECORDINGS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+/// Developer only: the screen recorder writes its video piece by piece while it records (no
+/// size limit from holding it in memory). `first` starts a new file; returns its path.
+#[tauri::command]
+pub fn recording_append(stem: String, ext: String, data_b64: String, first: bool) -> Result<String, String> {
+    require_developer()?;
+    if cfg!(target_os = "android") { return Err("Use the phone's screen recorder.".into()); }
+    let ext = if ext.eq_ignore_ascii_case("mp4") { "mp4" } else { "webm" };
+    let path = desktop_file(&format!("{}_DIVIORA_PROCESSED.{}", safe_stem(&stem), ext));
+    let bytes = diviora_dsp::watermark::base64_decode(&data_b64).ok_or("The recording could not be transferred.")?;
+    if first {
+        fs::write(&path, &bytes).map_err(|e| format!("Cannot write {}: {}", path.display(), e))?;
+        let mut r = RECORDINGS.lock().unwrap();
+        if !r.contains(&path) { r.push(path.clone()); }
+    } else {
+        if !RECORDINGS.lock().unwrap().contains(&path) { return Err("Unknown recording.".into()); }
+        use std::io::Write;
+        fs::OpenOptions::new().append(true).open(&path).and_then(|mut f| f.write_all(&bytes))
+            .map_err(|e| format!("Cannot write {}: {}", path.display(), e))?;
+    }
+    Ok(path.display().to_string())
+}
+
+/// MP3, 320 kbps (more than two channels are mixed down to stereo).
+fn mp3_bytes(samples: &[f32], sr: u32, ch: u16) -> Result<Vec<u8>, String> {
+    let ch = ch.max(1) as usize;
+    let (pcm, out_ch): (std::borrow::Cow<[f32]>, u16) = if ch <= 2 { (samples.into(), ch as u16) } else {
+        (samples.chunks(ch).flat_map(|f| {
+            let (mut l, mut r) = (0.0f32, 0.0f32);
+            for (i, x) in f.iter().enumerate() { if i % 2 == 0 { l += x } else { r += x } }
+            let k = 2.0 / ch as f32;
+            [l * k, r * k]
+        }).collect::<Vec<f32>>().into(), 2)
+    };
+    let mut e = rusty_mp3::Mp3Encoder::new(rusty_mp3::Mp3EncoderConfig { bitrate_kbps: 320, vbr_quality: None });
+    e.push_pcm_f32(&pcm, out_ch, sr).map_err(|e| format!("MP3 encoding failed: {:?}", e))?;
+    e.finish();
+    let mut out = Vec::new();
+    while let Ok(p) = e.next_packet() { out.extend_from_slice(&p); }
+    Ok(out)
+}
+
+fn mp3_decode_mono(bytes: &[u8]) -> Option<(Vec<f32>, u32)> {
+    let mut d = rusty_mp3::Mp3Decoder::new();
+    d.push(bytes);
+    d.flush();
+    let mut mono = Vec::new();
+    let mut sr = 0;
+    loop {
+        match d.next_frame() {
+            Ok(f) => {
+                sr = f.sample_rate;
+                let c = (f.channels as usize).max(1);
+                mono.extend(f.samples.chunks(c).map(|x| x.iter().sum::<f32>() / c as f32));
+            }
+            Err(_) => break,
+        }
+    }
+    (sr > 0).then_some((mono, sr))
 }
 
 /// Install or repair the system-wide APO (asks for administrator rights).
@@ -2485,6 +2577,23 @@ mod player_check_tests {
 
 #[cfg(test)]
 mod media_decode_tests {
+    #[test]
+    fn mp3_export_keeps_the_watermark() {
+        let sr = 48000u32;
+        let mut pcm: Vec<f32> = (0..sr as usize * 40).flat_map(|i| {
+            let t = i as f32 / sr as f32;
+            let m = 0.25 * (6.283 * 220.0 * t).sin() + 0.15 * (6.283 * 1250.0 * t).sin() + 0.08 * (6.283 * 3700.0 * t).sin();
+            [m, m * 0.9]
+        }).collect();
+        let text = "DivioraWatermark: Id dev-key-v1 Freq 16000 Amp 0.0008 Start 0 End 0 Interval 30 Auto 0\n";
+        diviora_dsp::analysis::process_file_samples(text, &mut pcm, sr, 2);
+        let mp3 = super::mp3_bytes(&pcm, sr, 2).expect("encodes");
+        let (mono, dsr) = super::mp3_decode_mono(&mp3).expect("decodes");
+        assert_eq!(dsr, sr);
+        let w = diviora_dsp::eqapo::parse(text, None).stages.into_iter().find_map(|(_, s)| match s {
+            diviora_dsp::eqapo::Stage::Watermark(w) => Some(w), _ => None }).unwrap();
+        assert!(diviora_dsp::watermark::detect_spec(&mono, dsr, &w).found);
+    }
     #[test]
     fn decodes_the_sound_of_an_mp4_video() {
         let Ok(b) = std::fs::read("/tmp/claude-0/-home-user-secure-audio-project/f499a07c-0b80-5e87-94b0-bff467c0ca3f/scratchpad/test.mp4") else { return };
