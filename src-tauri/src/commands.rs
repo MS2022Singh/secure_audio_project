@@ -635,6 +635,8 @@ fn pc_fingerprint_line() -> String {
 pub fn apo_config_state() -> serde_json::Value {
     serde_json::json!({
         "staged": STAGED_PROFILE.lock().unwrap().is_some(),
+        "name": STAGED_NAME.lock().unwrap().clone(),
+        "restored": *PROFILE_LOCKED.lock().unwrap(),
         "enabled": *EQ_ENABLED.lock().unwrap(),
         "locked_file": cfg!(windows) && crate::apo_config::config_path().exists(),
     })
@@ -882,6 +884,9 @@ pub fn player_check() -> (Vec<String>, bool) {
         wm_ok = d.found;
         out.push(format!("Watermark in the player's output: {} (score {:.2}).", if d.found { "FOUND" } else { "not found" }, d.score));
     }
+    if cfg!(target_os = "android") {
+        out.push(format!("Headroom: the player plays {:.0} dB below full scale, with or without the configuration, so its boost is heard (as on the PC) instead of being cut off at full scale. Raise the phone volume a little to compensate.", crate::playback::processed::PHONE_HEADROOM_DB));
+    }
     if !audible {
         out.push("✖ The player's output is the same as its input: this configuration makes no audible change on this phone.".into());
     }
@@ -901,6 +906,48 @@ fn effective_config() -> Option<String> {
 /// with this device's own key in the app's private storage.
 static LOCAL_LOCKED: Mutex<Option<String>> = Mutex::new(None);
 
+/// The developer's locked configuration as uploaded (comment lines removed), kept encrypted
+/// with this device's key so the panel works the same after a restart (equalizer on/off,
+/// diagnosis). Written only after Lock Config; deleted by Remove. Never sent anywhere.
+fn staged_copy_path() -> PathBuf { diviora_client::state::client_dir().join("staged_config.dvr") }
+fn eq_off_flag_path() -> PathBuf { diviora_client::state::client_dir().join("equalizer_off.flag") }
+static STAGED_NAME: Mutex<String> = Mutex::new(String::new());
+
+fn save_staged_copy() {
+    let Some(text) = STAGED_PROFILE.lock().unwrap().clone() else { return };
+    let stripped: String = text.lines()
+        .filter(|l| { let t = l.trim_start(); !t.starts_with('#') || t.starts_with("# Diviora") })
+        .map(|l| format!("{}\n", l)).collect();
+    let name = STAGED_NAME.lock().unwrap().replace(['\r', '\n'], " ");
+    let _ = write_sealed(&staged_copy_path(), &format!("# DivioraName: {}\n{}", name, stripped));
+    if *EQ_ENABLED.lock().unwrap() { let _ = fs::remove_file(eq_off_flag_path()); } else { let _ = fs::write(eq_off_flag_path(), b"1"); }
+}
+
+/// At start-up: if a configuration is still locked (Windows audio, or this phone's player),
+/// load its encrypted copy so the panel shows it and the equalizer switch works.
+fn restore_staged_copy() {
+    let locked = if cfg!(windows) { crate::apo_config::config_path().exists() } else { local_lock_path().exists() };
+    let p = staged_copy_path();
+    if !p.exists() { return; }
+    if !locked && !eq_off_flag_path().exists() { let _ = fs::remove_file(&p); return; }
+    match read_sealed(&p) {
+        Some(t) => {
+            let (name, body) = match t.split_once('\n') {
+                Some((first, rest)) if first.starts_with("# DivioraName: ") => (first["# DivioraName: ".len()..].to_string(), rest.to_string()),
+                _ => (String::new(), t),
+            };
+            *STAGED_NAME.lock().unwrap() = name;
+            *STAGED_PROFILE.lock().unwrap() = Some(body);
+            *EQ_ENABLED.lock().unwrap() = !eq_off_flag_path().exists();
+            *PROFILE_LOCKED.lock().unwrap() = true;
+        }
+        None => {
+            let _ = fs::remove_file(&p);
+            crate::security::alerts::report("locked_config_tampered", "The encrypted copy of the locked configuration was altered or copied from another device.");
+        }
+    }
+}
+
 fn config_cache_path() -> PathBuf { diviora_client::state::client_dir().join("app_config.dvr") }
 fn local_lock_path() -> PathBuf { diviora_client::state::client_dir().join("locked_config.dvr") }
 
@@ -919,6 +966,7 @@ fn read_sealed(path: &std::path::Path) -> Option<String> {
 /// cached in the app's private storage for offline use; on Windows it stays in memory only
 /// (the sync service locks it for the APO).
 pub fn start_background_config_sync() {
+    restore_staged_copy();
     if cfg!(target_os = "android") {
         // Older versions cached it as plain text: remove that copy.
         let _ = fs::remove_file(diviora_client::state::client_dir().join("app_config.txt"));
@@ -1071,7 +1119,7 @@ fn find_installer_script() -> Option<PathBuf> {
 }
 
 #[tauri::command]
-pub fn upload_apo_profile(profile_data: String, is_enabled: bool, _manager: State<'_, Arc<Mutex<PlaybackManager>>>) -> Result<String, String> {
+pub fn upload_apo_profile(profile_data: String, is_enabled: bool, file_name: Option<String>, _manager: State<'_, Arc<Mutex<PlaybackManager>>>) -> Result<String, String> {
     require_developer()?;
     if profile_data == "REMOVE" {
         // Remove everywhere: memory, the published-config cache, and the locked file in Windows audio.
@@ -1079,6 +1127,9 @@ pub fn upload_apo_profile(profile_data: String, is_enabled: bool, _manager: Stat
         *EQ_ENABLED.lock().unwrap() = false;
         *SYNCED_CONFIG.lock().unwrap() = None;
         let _ = fs::remove_file(config_cache_path());
+        let _ = fs::remove_file(staged_copy_path());
+        let _ = fs::remove_file(eq_off_flag_path());
+        *STAGED_NAME.lock().unwrap() = String::new();
         *PROFILE_LOCKED.lock().unwrap() = false;
         let r = apply_system_wide_now()?;
         return Ok(format!("Configuration removed from Diviora and from Windows audio. {}", r));
@@ -1091,6 +1142,7 @@ pub fn upload_apo_profile(profile_data: String, is_enabled: bool, _manager: Stat
         *EQ_ENABLED.lock().unwrap() = false;
         let before = engine_revision();
         let r = apply_system_wide_now()?;
+        if *PROFILE_LOCKED.lock().unwrap() { save_staged_copy(); }
         let note = if was_locked { engine_switch_note(before, false) } else { String::new() };
         return Ok(format!("Equalizer disabled. {}{}", r, note));
     }
@@ -1103,6 +1155,7 @@ pub fn upload_apo_profile(profile_data: String, is_enabled: bool, _manager: Stat
         if *PROFILE_LOCKED.lock().unwrap() {
             let before = engine_revision();
             let r = apply_system_wide_now()?;
+            save_staged_copy();
             return Ok(format!("Equalizer enabled. {}{}", r, engine_switch_note(before, true)));
         }
         return Ok("Equalizer enabled; press Lock Config to apply it system-wide.".into());
@@ -1115,7 +1168,9 @@ pub fn upload_apo_profile(profile_data: String, is_enabled: bool, _manager: Stat
     let selectors = summary.device_selectors();
     *STAGED_PROFILE.lock().unwrap() = Some(profile_data.clone());
     *EQ_ENABLED.lock().unwrap() = true;
+    if let Some(n) = file_name.filter(|n| !n.trim().is_empty()) { *STAGED_NAME.lock().unwrap() = n.chars().take(200).collect(); }
     let locked = reapply_if_locked()?;
+    if locked || *PROFILE_LOCKED.lock().unwrap() { save_staged_copy(); }
     let mut msg = format!(
         "Profile staged in memory: {} processing stage(s), {} of them for your current output \"{}\"{}.",
         summary.stages.len(), for_speakers, speakers,
@@ -1647,16 +1702,28 @@ pub async fn export_processed_media(name: String, data_b64: Option<String>, url:
             }
             _ => return Err("Open a file or paste a link first.".into()),
         };
-        let (mut samples, sr, ch) = decode_media_bytes(bytes)?;
+        let (original, sr, ch) = decode_media_bytes(bytes)?;
         let payload = effective_config().unwrap_or_default();
+        // A boost on music that is already at full scale would be cut off (distortion): then
+        // process again with 6 dB of headroom, as the Windows volume gives on the PC.
+        let at_full = |v: &[f32]| v.iter().filter(|x| x.abs() >= 0.999).count();
+        let mut samples = original.clone();
         let stages = diviora_dsp::analysis::process_file_samples(&payload, &mut samples, sr, ch as usize);
+        let mut headroom = false;
+        if at_full(&samples) > at_full(&original) + samples.len() / 10_000 {
+            samples = original.iter().map(|x| x * 0.5).collect();
+            diviora_dsp::analysis::process_file_samples(&payload, &mut samples, sr, ch as usize);
+            headroom = true;
+        }
+        drop(original);
         let wav = diviora_dsp::analysis::wav_f32(&samples, sr, ch);
         let out = save_export(&format!("{}_DIVIORA_PROCESSED.wav", safe_stem(&label)), &wav)?;
         let audio = if want_audio.unwrap_or(false) { Some(diviora_client::seal::b64(&wav_i16(&samples, sr, ch))) } else { None };
         Ok(serde_json::json!({
             "path": out.display().to_string(),
-            "summary": format!("{} stage(s) applied{}, {:.1} s, {} Hz, {} ch", stages,
+            "summary": format!("{} stage(s) applied{}{}, {:.1} s, {} Hz, {} ch", stages,
                 if payload.contains("DivioraWatermark:") { ", watermark embedded" } else { "" },
+                if headroom { ", 6 dB headroom so the boost is not cut off" } else { "" },
                 samples.len() as f64 / (sr as f64 * ch as f64), sr, ch),
             "audio_wav_b64": audio,
             "stem": safe_stem(&label),
@@ -2157,11 +2224,13 @@ pub fn enforce_global_hardware_apo(manager: State<'_, Arc<Mutex<PlaybackManager>
         write_sealed(&local_lock_path(), &payload)?;
         *LOCAL_LOCKED.lock().unwrap() = Some(payload);
         *PROFILE_LOCKED.lock().unwrap() = true;
+        save_staged_copy();
         return Ok("Configuration locked on this phone (encrypted, private to this app). Everything this app plays now uses it, also after a restart. Nothing was sent over the internet.".into());
     }
     let path = crate::apo_config::write_locked_config_elevated(&payload)?;
     crate::apo_config::remove_legacy_plaintext();
     *PROFILE_LOCKED.lock().unwrap() = true;
+    save_staged_copy();
     {
         let mgr = manager.inner();
         let mutex_lock = mgr.lock().unwrap();

@@ -405,6 +405,25 @@
                     </details>
                 </div>
 
+                <div class="card" id="cardConverter">
+                    <h3 style="margin: 0 0 8px 0;">🎞️ Converter (developer only)</h3>
+                    <p style="font-size: 12.5px; color: var(--text-muted); margin: 0 0 12px 0;">Files or direct https:// media links → copies with your configuration and the watermark applied. The configuration stays encrypted inside Diviora: it is never written into the output files. Saved to the Desktop (PC) or Download/Diviora (phone). YouTube and other streaming sites do not allow downloads.</p>
+                    <div style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center;">
+                        <button class="btn-outline-green" id="btnConvAddFiles">📁 Add files</button>
+                        <span id="lblConvFiles" style="font-size: 12.5px; color: var(--text-muted);">No files</span>
+                        <input type="file" id="fileConvInput" multiple style="display:none;" accept="video/*,audio/*,.mkv,.mp4,.webm,.mov,.mp3,.m4a,.wav,.flac,.ogg" />
+                    </div>
+                    <textarea id="txtConvLinks" rows="3" placeholder="Direct media links (https://…), one per line" style="width: 100%; box-sizing: border-box; margin-top: 10px;"></textarea>
+                    <div style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 10px;">
+                        <select id="selConvOutput">
+                            <option value="audio">Processed audio (WAV)</option>
+                            <option value="video">Processed video (WebM, recorded in real time) + audio</option>
+                        </select>
+                        <button class="btn-outline-green" id="btnConvStart">▶ Convert</button>
+                    </div>
+                    <div id="lblConvStatus" style="font-size: 12.5px; color: var(--text-muted); margin-top: 10px; white-space: pre-wrap;"></div>
+                </div>
+
                 <div class="section-title" id="secAnalysis"><span class="num">02</span> Device &amp; analysis</div>
                 <div class="card">
                     <h3 style="margin: 0 0 12px 0;">🎧 Device & Channel Configuration</h3>
@@ -1451,6 +1470,96 @@
             setPlayerLabel("Playback Stopped", 'var(--text-muted)');
         });
 
+        // Developer: record a video with its processed sound (r = export_processed_media result
+        // with audio_wav_b64) in real time, as WebM. Returns the saved path.
+        async function recordProcessedVideo(file, url, r, progress) {
+            if (typeof MediaRecorder === 'undefined') throw new Error('recording video is not supported on this device (use processed audio)');
+            let ctx = null, v2 = null, objUrl = null;
+            try {
+                    const wav = Uint8Array.from(atob(r.audio_wav_b64), c => c.charCodeAt(0)).buffer;
+                    ctx = new AudioContext();
+                    const buf = await ctx.decodeAudioData(wav);
+                    const dest = ctx.createMediaStreamDestination();
+                    const srcNode = ctx.createBufferSource(); srcNode.buffer = buf; srcNode.connect(dest);
+                    v2 = document.createElement('video');
+                    v2.muted = true; v2.playsInline = true; v2.crossOrigin = 'anonymous';
+                    v2.style.cssText = 'position:fixed;left:-10000px;top:0;width:320px;height:180px;';
+                    document.body.appendChild(v2);
+                    objUrl = file ? URL.createObjectURL(file) : null; v2.src = objUrl || url;
+                    await new Promise((ok, bad) => { v2.onloadeddata = ok; v2.onerror = () => bad(new Error('this video cannot be read here (a link must allow it; files you open always work)')); });
+                    const vs = v2.captureStream ? v2.captureStream() : v2.mozCaptureStream();
+                    const vtrack = vs.getVideoTracks()[0];
+                    if (!vtrack) throw new Error('no picture in this file: use Download processed audio');
+                    const stream = new MediaStream([vtrack, ...dest.stream.getAudioTracks()]);
+                    const mime = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'].find(m => MediaRecorder.isTypeSupported(m)) || '';
+                    const rec = new MediaRecorder(stream, mime ? { mimeType: mime, videoBitsPerSecond: 4000000 } : {});
+                    const chunks = [];
+                    rec.ondataavailable = (ev) => { if (ev.data && ev.data.size) chunks.push(ev.data); };
+                    const done = new Promise(ok => { rec.onstop = ok; });
+                    rec.start(1000);
+                    await v2.play();
+                    srcNode.start();
+                    const total = v2.duration || buf.duration;
+                    const tick = setInterval(() => { progress(`🎬 Recording processed video… ${Math.floor(v2.currentTime)} / ${Math.floor(total)} s (keep this screen open)`); }, 500);
+                    await new Promise(ok => { v2.onended = ok; srcNode.onended = () => setTimeout(ok, 300); });
+                    clearInterval(tick);
+                    rec.stop(); await done;
+                    progress('⏳ Saving…');
+                    const blob = new Blob(chunks, { type: 'video/webm' });
+                    const path = await invokeCmd('save_processed_video', { stem: r.stem, dataB64: bytesToB64(await blob.arrayBuffer()) });
+                    return path;
+            } finally {
+                if (ctx) ctx.close().catch(() => {});
+                if (v2) { v2.pause(); v2.remove(); }
+                if (objUrl) URL.revokeObjectURL(objUrl);
+            }
+        }
+
+        // Converter (developer only): several files / direct links → processed copies.
+        (function () {
+            let convFiles = [];
+            const lbl = document.getElementById('lblConvStatus');
+            document.getElementById('btnConvAddFiles').addEventListener('click', () => document.getElementById('fileConvInput').click());
+            document.getElementById('fileConvInput').addEventListener('change', (e) => {
+                convFiles = Array.from(e.target.files || []);
+                document.getElementById('lblConvFiles').innerText = convFiles.length ? convFiles.map(f => f.name).join(', ') : 'No files';
+                e.target.value = '';
+            });
+            document.getElementById('btnConvStart').addEventListener('click', async (e) => {
+                const btn = e.currentTarget;
+                const links = document.getElementById('txtConvLinks').value.split(/\s+/).map(x => x.trim()).filter(Boolean);
+                const bad = links.filter(u => !/^https:\/\//i.test(u));
+                if (bad.length) { alert("Only https:// links: " + bad.join(', ')); return; }
+                const jobs = [...convFiles.map(f => ({ file: f, name: f.name })), ...links.map(u => ({ url: u, name: u }))];
+                if (!jobs.length) { alert("Add files or paste links first."); return; }
+                const video = document.getElementById('selConvOutput').value === 'video';
+                btn.disabled = true;
+                const results = [];
+                const show = (cur) => { lbl.innerText = results.join('\n') + (cur ? (results.length ? '\n' : '') + cur : ''); };
+                for (let i = 0; i < jobs.length; i++) {
+                    const j = jobs[i];
+                    const head = `[${i + 1}/${jobs.length}] ${j.name}: `;
+                    try {
+                        show(head + '⏳ processing (configuration + watermark)…');
+                        const r = j.file
+                            ? await invokeCmd('export_processed_media', { name: j.file.name, dataB64: bytesToB64(await j.file.arrayBuffer()), wantAudio: video })
+                            : await invokeCmd('export_processed_media', { name: 'link', url: j.url, wantAudio: video });
+                        let line = head + '✔ audio: ' + r.path + ' (' + r.summary + ')';
+                        if (video) {
+                            try { line += '\n    ✔ video: ' + await recordProcessedVideo(j.file || null, j.url || null, r, (t) => show(head + t)); }
+                            catch (err) { line += '\n    ✖ video: ' + (err && err.message ? err.message : err); }
+                        }
+                        results.push(line);
+                    } catch (err) {
+                        results.push(head + '✖ ' + (err && err.message ? err.message : err));
+                    }
+                    show('');
+                }
+                lbl.innerText = results.join('\n') + '\nDone.';
+                btn.disabled = false;
+            });
+        })();
+
         // VIDEO & URL PLAYER. Windows: the system-wide Diviora engine processes all sound, so the
         // video's audio gets the configuration and watermark. Nothing is sent anywhere except
         // the request for the link the user pasted.
@@ -1556,40 +1665,9 @@
                 if (!mediaFile && !mediaUrl) { alert('Open a video file or play a direct video link first.'); return; }
                 if (typeof MediaRecorder === 'undefined') { alert('Recording video is not supported on this device. Use Download processed audio.'); return; }
                 btn.disabled = true;
-                let ctx = null, v2 = null;
                 try {
                     const r = await processedMedia(true);
-                    const wav = Uint8Array.from(atob(r.audio_wav_b64), c => c.charCodeAt(0)).buffer;
-                    ctx = new AudioContext();
-                    const buf = await ctx.decodeAudioData(wav);
-                    const dest = ctx.createMediaStreamDestination();
-                    const srcNode = ctx.createBufferSource(); srcNode.buffer = buf; srcNode.connect(dest);
-                    v2 = document.createElement('video');
-                    v2.muted = true; v2.playsInline = true; v2.crossOrigin = 'anonymous';
-                    v2.style.cssText = 'position:fixed;left:-10000px;top:0;width:320px;height:180px;';
-                    document.body.appendChild(v2);
-                    v2.src = mediaFile ? URL.createObjectURL(mediaFile) : mediaUrl;
-                    await new Promise((ok, bad) => { v2.onloadeddata = ok; v2.onerror = () => bad(new Error('this video cannot be read here (a link must allow it; files you open always work)')); });
-                    const vs = v2.captureStream ? v2.captureStream() : v2.mozCaptureStream();
-                    const vtrack = vs.getVideoTracks()[0];
-                    if (!vtrack) throw new Error('no picture in this file: use Download processed audio');
-                    const stream = new MediaStream([vtrack, ...dest.stream.getAudioTracks()]);
-                    const mime = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'].find(m => MediaRecorder.isTypeSupported(m)) || '';
-                    const rec = new MediaRecorder(stream, mime ? { mimeType: mime, videoBitsPerSecond: 4000000 } : {});
-                    const chunks = [];
-                    rec.ondataavailable = (ev) => { if (ev.data && ev.data.size) chunks.push(ev.data); };
-                    const done = new Promise(ok => { rec.onstop = ok; });
-                    rec.start(1000);
-                    await v2.play();
-                    srcNode.start();
-                    const total = v2.duration || buf.duration;
-                    const tick = setInterval(() => { exportLbl.innerText = `🎬 Recording processed video… ${Math.floor(v2.currentTime)} / ${Math.floor(total)} s (keep this screen open)`; }, 500);
-                    await new Promise(ok => { v2.onended = ok; srcNode.onended = () => setTimeout(ok, 300); });
-                    clearInterval(tick);
-                    rec.stop(); await done;
-                    exportLbl.innerText = '⏳ Saving…';
-                    const blob = new Blob(chunks, { type: 'video/webm' });
-                    const path = await invokeCmd('save_processed_video', { stem: r.stem, dataB64: bytesToB64(await blob.arrayBuffer()) });
+                    const path = await recordProcessedVideo(mediaFile, mediaUrl, r, (t) => { exportLbl.innerText = t; });
                     exportLbl.innerText = '';
                     alert("Processed video saved:\n" + path + "\nProcessed audio also saved:\n" + r.path);
                 } catch (err) {
@@ -1597,8 +1675,6 @@
                     alert("Video export failed: " + (err && err.message ? err.message : err));
                 } finally {
                     btn.disabled = false;
-                    if (ctx) ctx.close().catch(() => {});
-                    if (v2) { v2.pause(); v2.remove(); }
                 }
             });
             document.getElementById('txtMediaUrl').addEventListener('keydown', (e) => { if (e.key === 'Enter') document.getElementById('btnPlayUrl').click(); });
@@ -1962,7 +2038,7 @@
             activeApoProfilePayload = payload;
             activeApoFileName = main.name + (files.length > 1 ? ` + ${files.length - 1} file(s)` : "");
             let msg;
-            try { msg = await invokeCmd('upload_apo_profile', { profileData: activeApoProfilePayload, isEnabled: true }); }
+            try { msg = await invokeCmd('upload_apo_profile', { profileData: activeApoProfilePayload, isEnabled: true, fileName: activeApoFileName }); }
             catch (err) { alert("Upload failed: " + err); activeApoProfilePayload = ""; e.target.value = ""; return; }
             // The configuration now lives only in the backend: drop the page's copy.
             activeApoProfilePayload = "LOADED"; payload = "";
@@ -2151,6 +2227,20 @@
                 }
             } else {
                 removeBtn.style.display = "inline-block";
+                if (st.restored && activeApoProfilePayload !== "LOADED") {
+                    // Locked in an earlier session: restored from its encrypted copy on this device.
+                    activeApoProfilePayload = "LOADED";
+                    activeApoFileName = st.name || "Locked configuration";
+                    const on = !!st.enabled;
+                    document.getElementById('toggleApoEnableConfig').checked = on;
+                    document.getElementById('lblApoToggleStatus').innerText = on ? "ENABLED" : "DISABLED";
+                    document.getElementById('lblApoToggleStatus').style.color = on ? "var(--primary-green)" : "var(--error-red)";
+                    sync.innerText = on ? "✔ " + activeApoFileName + " locked and enabled (restored from this device's encrypted copy)."
+                                        : "● " + activeApoFileName + " locked; equalizer disabled (switch it on to apply).";
+                    sync.style.color = on ? "var(--primary-green)" : "var(--text-muted)";
+                    script.innerText = "● The equalizer switch, Lock Config and the diagnosis work without uploading again.";
+                    script.style.color = "var(--purple-text)";
+                }
             }
         }
 

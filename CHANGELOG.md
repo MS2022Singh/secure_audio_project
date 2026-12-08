@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased — phone headroom, restored lock state, converter
+
+- Phone player: plays 6 dB below full scale (with or without a configuration), so a configuration's boost is heard as on the PC instead of being cut off at full scale by the safety limit. The diagnosis says so.
+- After a restart the developer panel shows the locked configuration again (name, ENABLED/DISABLED) and the equalizer switch works without uploading again: an encrypted copy (this device's key, comment lines removed) is kept after Lock Config and deleted by Remove. Nothing is sent anywhere.
+- Converter (developer panel): several files and direct https:// links at once → processed audio (WAV) or processed video (WebM) with the configuration and watermark. The configuration is never written into the output. Exports get 6 dB headroom automatically when the boost would otherwise be cut off.
+
 ## Unreleased — changes heard during playback; playing on while minimised
 
 - The app's player (phone and PC) now follows configuration changes while a track plays (equalizer on/off, Lock Config, a new upload, the watermark, or the Windows engine taking over) within about half a second, instead of only from the next track.

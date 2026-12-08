@@ -140,3 +140,8 @@ Android does not allow installing an older version over a newer one. To roll bac
 From then on Lock Config, Publish and Generate DLL sign automatically, and comment lines are removed first. Audio Diagnosis shows the signature state. Changing the key later means a new build with the new public key; configurations signed with the old key then stop playing.
 
 Generate DLL asks which PC the DLL is for: its Device ID (from that PC's Licence screen), empty for this PC (Windows), or `any`. A DLL for one PC plays normal sound on every other PC.
+
+
+## Converter
+
+Developer panel → section 01 → **Converter**. Add files and/or paste direct https:// media links (one per line), choose *Processed audio (WAV)* or *Processed video (WebM, recorded in real time) + audio*, press **Convert**. Each output carries your configuration's sound and the watermark; the configuration itself stays encrypted in Diviora and is never written into the files. If the configuration's boost would be cut off at full scale, the export is processed with 6 dB of headroom (the summary says so). Streaming sites such as YouTube do not allow downloads.

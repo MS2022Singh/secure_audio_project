@@ -19,6 +19,14 @@ pub struct ProcessedSource<S: Source<Item = f32>> {
     live: Option<Live>,
 }
 
+/// Phones: the player always plays 6 dB below full scale (with or without a configuration), so
+/// a configuration's boost is heard as on the PC (where the Windows volume after Diviora gives
+/// this room) instead of being cut off at full scale. Raise the phone volume to compensate.
+pub const PHONE_HEADROOM_DB: f32 = 6.0;
+fn pre_gain() -> f32 {
+    if cfg!(target_os = "android") { 10f32.powf(-PHONE_HEADROOM_DB / 20.0) } else { 1.0 }
+}
+
 /// Phone plans, measured once per configuration / sample rate / channel count.
 fn cached_plan(text: &str, sr: u32, ch: usize) -> diviora_dsp::portable::PortablePlan {
     use std::hash::{Hash, Hasher};
@@ -180,6 +188,10 @@ impl<S: Source<Item = f32>> Iterator for ProcessedSource<S> {
             }
             if n == 0 { return None; }
             self.take_update();
+            if self.live.is_some() {
+                let g = pre_gain();
+                if g != 1.0 { self.frame[..n].iter_mut().for_each(|x| *x *= g); }
+            }
             if n == self.channels {
                 if self.proc_channels > self.channels {
                     // Stereo into the front pair of a 7.1 stream (as Windows does), process,
