@@ -135,6 +135,54 @@ fn run(stages: &[Stage], sr: u32, proc_ch: usize, input: &[f32]) -> Vec<f32> {
     out
 }
 
+/// A short code describing what `stages` do to two test sounds (independent stereo noise,
+/// and the same noise in both channels), plus a coarse summary. It reveals no setting: two
+/// devices that show the same code process sound the same way. `proc_ch` > 2 is folded to
+/// stereo like the phone does with 7.1.
+pub fn fingerprint(stages: &[Stage], sr: u32, proc_ch: usize) -> (String, String) {
+    use sha2::{Digest, Sha256};
+    // The watermark is far below hearing and depends on the time; it is not part of the sound.
+    let stages: Vec<Stage> = stages.iter().filter(|s| !matches!(s, Stage::Watermark(_))).cloned().collect();
+    let stages = &stages[..];
+    let frames = sr as usize * 3;
+    let mut seed: u64 = 0xD1B1_0AA5_5EED_0001;
+    let mut rnd = || { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; ((seed >> 11) as f64 / (1u64 << 53) as f64) * 2.0 - 1.0 };
+    let stereo: Vec<f32> = (0..frames * 2).map(|_| (rnd() * 0.1) as f32).collect();
+    let mono: Vec<f32> = (0..frames).flat_map(|_| { let v = (rnd() * 0.1) as f32; [v, v] }).collect();
+    let pc = proc_ch.max(2);
+    let skip = sr as usize; // 1 s settle
+    let mut h = Sha256::new();
+    let (mut level, mut tone, mut mixing) = (0.0f64, 0.0f64, 0.0f64);
+    for (k, input) in [stereo, mono].iter().enumerate() {
+        // Fresh engine per test (no state carried over).
+        let out = run(stages, sr, pc, input);
+        for c in 0..2 {
+            let i: Vec<f64> = input.iter().skip(skip * 2 + c).step_by(2).map(|v| *v as f64).collect();
+            let o: Vec<f64> = out.iter().skip(skip * 2 + c).step_by(2).map(|v| *v as f64).collect();
+            let bands = crate::analysis::band_gains(&i, &o, sr);
+            for (_, g) in &bands { h.update([(g.clamp(-60.0, 60.0)).round() as i8 as u8]); }
+            let (mn, mx) = bands.iter().fold((f64::MAX, f64::MIN), |(a, b), (_, x)| (a.min(*x), b.max(*x)));
+            if mx > mn { tone = tone.max(mx - mn); }
+            let rms = |v: &[f64]| (v.iter().map(|x| x * x).sum::<f64>() / v.len().max(1) as f64).sqrt();
+            if k == 0 { level += 10.0 * (rms(&o).max(1e-12) / rms(&i).max(1e-12)).log10(); }
+        }
+        if k == 0 {
+            let a: Vec<f64> = out.iter().skip(skip * 2).step_by(2).map(|v| *v as f64).collect();
+            let b: Vec<f64> = out.iter().skip(skip * 2 + 1).step_by(2).map(|v| *v as f64).collect();
+            let cov: f64 = a.iter().zip(&b).map(|(x, y)| x * y).sum();
+            let (va, vb): (f64, f64) = (a.iter().map(|x| x * x).sum(), b.iter().map(|y| y * y).sum());
+            mixing = if va > 0.0 && vb > 0.0 { (cov / (va * vb).sqrt()).abs() } else { 0.0 };
+            h.update([(mixing * 10.0).round() as u8]);
+        }
+    }
+    let d = h.finalize();
+    let code = format!("{:02X}{:02X}-{:02X}{:02X}", d[0], d[1], d[2], d[3]);
+    let word = |x: f64, a: f64, b: f64| if x < a { "none" } else if x < b { "small" } else { "large" };
+    let summary = format!("loudness {:+.0} dB, tone change {}, left/right mixing {}",
+        level, word(tone, 1.0, 4.0), word(mixing, 0.1, 0.4));
+    (code, summary)
+}
+
 /// How much the sound changed: the tone (how far the bands differ from the overall level,
 /// in dB), plus channel mixing (crossfeed / mono-isation) scaled to dB-like units. A plain
 /// level change counts only a little: a configuration is chosen for what it does to the
@@ -264,6 +312,19 @@ mod tests {
         let p = plan(text, 48000, 2);
         assert_eq!(p.process_channels, SURROUND, "{:?}", p);
         assert_eq!(p.layouts.len(), 2);
+    }
+
+    #[test]
+    fn fingerprint_is_stable_and_tells_configurations_apart() {
+        let st = |t: &str| eqapo::parse(t, None).stages.into_iter().map(|(_, s)| s).collect::<Vec<_>>();
+        let a = fingerprint(&st("Preamp: -3 dB\nFilter: ON PK Fc 1000 Hz Gain 6 dB Q 1\n"), 48000, 2);
+        let a2 = fingerprint(&st("Preamp: -3 dB\nFilter: ON PK Fc 1000 Hz Gain 6 dB Q 1\n"), 48000, 2);
+        let b = fingerprint(&st("Preamp: -3 dB\nFilter: ON PK Fc 1000 Hz Gain 9 dB Q 1\n"), 48000, 2);
+        assert_eq!(a, a2);
+        assert_ne!(a.0, b.0);
+        // A watermark does not change the code.
+        let w = fingerprint(&st("Preamp: -3 dB\nFilter: ON PK Fc 1000 Hz Gain 6 dB Q 1\nDivioraWatermark: Id x Freq 16000 Amp 0.0008 Start 0 End 0 Interval 30 Auto 0\n"), 48000, 2);
+        assert_eq!(a.0, w.0);
     }
 
     #[test]

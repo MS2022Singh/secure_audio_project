@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased — sound fingerprint instead of structure
+
+- Configuration confidentiality is a hard rule (SECURITY.md). Audio Diagnosis no longer lists the configuration's stages; it shows a one-way sound fingerprint, on the phone and on the PC, plus a coarse summary (loudness, tone change, mixing). Equal codes mean the phone processes sound exactly as the PC.
+- Phone diagnosis also tests a centre sound (the same in both channels, like voice).
+
 ## Unreleased — diagnosis names what is missing on the phone
 
 - Audio Diagnosis lists Include files and Convolution .wav files that were not uploaded with the configuration (their settings are then missing), other lines that are not applied (by kind, no values), and whether the stages depend on the music's sample rate.

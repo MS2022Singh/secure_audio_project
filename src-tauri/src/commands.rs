@@ -516,6 +516,7 @@ pub fn audio_diagnosis(app: tauri::AppHandle) -> Result<String, String> {
         out.push("How to read this: the default speakers should show \"Diviora in slots\" (,5, ,6 or ,7: Repair tests which one Windows loads, like Equalizer APO) and enhancements ON; other devices should not list Diviora; \
                   the status should show process_calls rising while music plays. instances > 0 with locked = 0 means Windows created \
                   Diviora but never connected it to a playing stream.".into());
+        out.push(pc_fingerprint_line());
     }
     let text = out.join("\n");
     let _ = fs::write(desktop_file("Diviora_Audio_Diagnosis.txt"), &text);
@@ -602,6 +603,23 @@ fn copy_dib_to_clipboard(dib: &[u8]) -> bool {
         if !ok { GlobalFree(h); }
         ok
     }
+}
+
+/// The configuration's sound fingerprint as Windows audio runs it on this PC's default
+/// speakers (their name and channel count; 7.1 folded to stereo like the phone does).
+/// Compare it with the phone's: equal codes = the phone processes sound as this PC does.
+#[cfg(windows)]
+fn pc_fingerprint_line() -> String {
+    let Some(text) = effective_config() else { return "Sound fingerprint: no configuration.".into() };
+    use rodio::cpal::traits::{DeviceTrait, HostTrait};
+    let device = crate::playback::manager::default_output_name();
+    let ch = rodio::cpal::default_host().default_output_device()
+        .and_then(|d| d.default_output_config().ok()).map(|c| c.channels() as usize).unwrap_or(2).clamp(2, diviora_dsp::eqapo::MAX_CHANNELS);
+    let ctx = diviora_dsp::Context { sample_rate: 48000, channels: ch, device_name: device.clone(), ..Default::default() };
+    let cfg = diviora_dsp::parse_with(&text, None, &ctx);
+    let stages = cfg.stages_for_device(&device);
+    let (code, summary) = diviora_dsp::portable::fingerprint(&stages, 48000, if ch >= 8 { ch } else { 2 });
+    format!("Sound fingerprint (this PC, \"{}\", {} channels): {} ({}). A phone showing the same code processes sound exactly as this PC.", device, ch, code, summary)
 }
 
 /// What the developer panel should show when it opens: an uploaded (staged) configuration,
@@ -735,25 +753,11 @@ pub fn player_check() -> (Vec<String>, bool) {
         }
         let lines = text.lines().filter(|l| { let t = l.trim(); !t.is_empty() && !t.starts_with('#') }).count();
         out.push(format!("Configuration lines: {}; lines with a problem: {}.", lines, cfg.warnings.len()));
-        // What the stages are (kinds and channels only, never values).
+        // Comparable with the PC's diagnosis without revealing any setting.
         {
-            use diviora_dsp::eqapo::{ChannelSel, Stage};
-            let names = ["L", "R", "C", "SUB", "RL", "RR", "SL", "SR"];
-            let ch = |c: &ChannelSel| match c { ChannelSel::All => "all".to_string(),
-                ChannelSel::List(v) => v.iter().map(|i| names.get(*i).map(|s| s.to_string()).unwrap_or(format!("{}", i + 1))).collect::<Vec<_>>().join(" ") };
             let stages = diviora_dsp::portable::stages_of(&cfg, plan.block);
-            let kinds: Vec<String> = stages.iter().map(|st| match st {
-                Stage::Gain { channels, .. } => format!("Preamp[{}]", ch(channels)),
-                Stage::Biquad { channels, .. } => format!("Filter[{}]", ch(channels)),
-                Stage::Delay { channels, .. } => format!("Delay[{}]", ch(channels)),
-                Stage::Mix { routes } => format!("Copy[{}]", routes.iter().map(|(d, src)| format!("{}←{}", names.get(*d).unwrap_or(&"?"),
-                    src.iter().map(|(s, _)| names.get(*s).unwrap_or(&"?").to_string()).collect::<Vec<_>>().join("+"))).collect::<Vec<_>>().join(" ")),
-                Stage::Watermark(_) => "Watermark".into(),
-                Stage::Iir { channels, .. } => format!("IIR[{}]", ch(channels)),
-                Stage::GraphicEq { channels, .. } => format!("GraphicEQ[{}]", ch(channels)),
-                Stage::Convolution { channels, .. } => format!("Convolution[{}]", ch(channels)),
-            }).collect();
-            out.push(format!("Stages (kind[channels], no values): {}.", kinds.join(" → ")));
+            let (code, summary) = diviora_dsp::portable::fingerprint(&stages, 48000, plan.process_channels);
+            out.push(format!("Sound fingerprint: {} ({}). The PC's Audio Diagnosis shows the same code if this phone processes sound exactly as the PC.", code, summary));
         }
         if !missing_inc.is_empty() {
             out.push(format!("✖ Include files NOT uploaded (their settings are missing on this phone): {}. Upload the configuration again and select these files together with it.", missing_inc.join(", ")));

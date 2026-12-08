@@ -32,3 +32,13 @@ the watermark. They don't make a determined administrator unable to analyse thei
 - The update signing private key (`TAURI_SIGNING_PRIVATE_KEY`)
 - `DIVIORA_ADMIN_TOKEN`, `DIVIORA_SECRET` and `DIVIORA_CONFIG_KEY` on the licence server
 - The developer recovery key
+
+## Hard rule: configuration confidentiality
+
+No one except the developer may access the developer's configuration: not users, not the
+licence server, not the repository, not support or AI assistants. Diviora never shows,
+exports, logs or transmits a readable configuration. Diagnostics shared for support contain
+no settings and no structure (no command list, channel routing, values or comments): only
+pass/fail results, counts, and a one-way **sound fingerprint** (a code computed from how the
+configuration changes two test sounds) that lets the developer compare a phone with the PC
+without revealing anything.
