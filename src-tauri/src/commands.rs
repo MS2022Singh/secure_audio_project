@@ -1085,8 +1085,44 @@ fn sha256_hex(data: &[u8]) -> String {
     format!("{:x}", h.finalize())
 }
 
+/// Where developer downloads go (converter, recordings, reports, DLLs): the folder the
+/// developer chose, else the Desktop.
 fn desktop_file(name: &str) -> PathBuf {
-    dirs::desktop_dir().unwrap_or_else(std::env::temp_dir).join(name)
+    export_dir().join(name)
+}
+fn export_dir_setting() -> PathBuf { diviora_client::state::client_dir().join("export_dir.txt") }
+fn export_dir() -> PathBuf {
+    fs::read_to_string(export_dir_setting()).ok().map(|t| PathBuf::from(t.trim()))
+        .filter(|p| !p.as_os_str().is_empty() && p.is_dir())
+        .or_else(dirs::desktop_dir)
+        .unwrap_or_else(std::env::temp_dir)
+}
+
+/// Developer: the folder downloads are saved to.
+#[tauri::command]
+pub fn get_export_dir() -> Result<String, String> {
+    require_developer()?;
+    if cfg!(target_os = "android") { return Ok("Download/Diviora and the app's library".into()); }
+    Ok(export_dir().display().to_string())
+}
+
+/// Developer: choose the download folder (the system folder picker). Kept for later sessions.
+#[tauri::command]
+pub async fn choose_export_dir(app: AppHandle) -> Result<String, String> {
+    require_developer()?;
+    if cfg!(target_os = "android") { return Err("On phones downloads go to Download/Diviora and the app's library.".into()); }
+    use tauri_plugin_dialog::DialogExt;
+    let start = export_dir();
+    let picked = tauri::async_runtime::spawn_blocking(move || app.dialog().file().set_directory(start).blocking_pick_folder())
+        .await.map_err(|e| e.to_string())?;
+    let Some(dir) = picked.and_then(|p| p.into_path().ok()) else { return Ok(export_dir().display().to_string()) };
+    if !dir.is_dir() { return Err("That folder does not exist.".into()); }
+    let probe = dir.join(".diviora_write_test");
+    fs::write(&probe, b"").map_err(|e| format!("Cannot save into {}: {}", dir.display(), e))?;
+    let _ = fs::remove_file(probe);
+    if let Some(d) = export_dir_setting().parent() { let _ = fs::create_dir_all(d); }
+    fs::write(export_dir_setting(), dir.display().to_string()).map_err(|e| e.to_string())?;
+    Ok(dir.display().to_string())
 }
 
 /// Repository root (developer machine running from source), if any.
@@ -1701,7 +1737,7 @@ pub async fn export_processed_media(name: String, data_b64: Option<String>, url:
                 let u = u.trim().to_string();
                 let lower = u.to_lowercase();
                 if lower.contains("youtube.com") || lower.contains("youtu.be") || lower.contains("youtube-nocookie.com") {
-                    return Err("YouTube does not allow downloading its videos, and its player gives no access to the sound, so a processed copy cannot be made. Use a file you own (Open video / audio file) or a direct media link.".to_string());
+                    return Err("The converter cannot read YouTube links directly. Use the Screen recorder (developer panel → Converter) to capture it with processed sound, or add the file / a direct media link.".to_string());
                 }
                 if !lower.starts_with("https://") { return Err("Only https:// links can be downloaded.".into()); }
                 let b = diviora_client::server::get_bytes(&u, 500 * 1024 * 1024)?;

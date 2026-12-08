@@ -407,7 +407,11 @@
 
                 <div class="card" id="cardConverter">
                     <h3 style="margin: 0 0 8px 0;">🎞️ Converter (developer only)</h3>
-                    <p style="font-size: 12.5px; color: var(--text-muted); margin: 0 0 12px 0;">Files or direct https:// media links → copies with your configuration and the watermark applied. The configuration stays encrypted inside Diviora: it is never written into the output files. Saved to the Desktop (PC) or Download/Diviora (phone). YouTube and other streaming sites do not allow downloads.</p>
+                    <p style="font-size: 12.5px; color: var(--text-muted); margin: 0 0 12px 0;">Files or direct https:// media links → copies with your configuration and the watermark applied. The configuration stays encrypted inside Diviora: it is never written into the output files. For streaming sites (YouTube and others) use the screen recorder below.</p>
+                    <div style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 12px;">
+                        <span style="font-size: 12.5px;">Save to: <b id="lblExportDir">…</b></span>
+                        <button class="btn-outline-green" id="btnChooseExportDir">📂 Change folder</button>
+                    </div>
                     <div style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center;">
                         <button class="btn-outline-green" id="btnConvAddFiles">📁 Add files</button>
                         <span id="lblConvFiles" style="font-size: 12.5px; color: var(--text-muted);">No files</span>
@@ -425,7 +429,7 @@
                     </div>
                     <div id="lblConvStatus" style="font-size: 12.5px; color: var(--text-muted); margin-top: 10px; white-space: pre-wrap;"></div>
                     <h4 style="margin: 18px 0 6px 0;">⏺ Screen recorder (like OBS)</h4>
-                    <p style="font-size: 12.5px; color: var(--text-muted); margin: 0 0 10px 0;" id="lblRecHint">Records a screen, window or browser tab with the computer's sound, for anything you can play (also streaming sites), as MP4 (or WebM) plus an MP3 of the sound. On this PC the sound already passes through the Diviora engine, so the recording carries your configuration and watermark. Record only what you have the right to.</p>
+                    <p style="font-size: 12.5px; color: var(--text-muted); margin: 0 0 10px 0;" id="lblRecHint">Records a screen, window or browser tab with the computer's sound, for anything you can play (also streaming sites), as MP4 (or WebM) plus an MP3 of the sound. On this PC the sound already passes through the Diviora engine, so the recording carries your configuration and watermark.</p>
                     <div style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center;">
                         <button class="btn-outline-green" id="btnRecStart">⏺ Start recording</button>
                         <button class="btn-outline-green" id="btnRecStop" disabled>⏹ Stop and save</button>
@@ -1539,6 +1543,17 @@
         // Converter (developer only): several files / direct links → processed copies.
         (function () {
             let convFiles = [];
+            async function showExportDir() {
+                try { document.getElementById('lblExportDir').innerText = await invokeCmd('get_export_dir'); } catch (e) {}
+                if (document.body.classList.contains('mobile')) document.getElementById('btnChooseExportDir').style.display = 'none';
+            }
+            document.getElementById('btnChooseExportDir').addEventListener('click', async () => {
+                try { document.getElementById('lblExportDir').innerText = await invokeCmd('choose_export_dir'); }
+                catch (err) { alert("Folder: " + err); }
+            });
+            document.getElementById('btnConvStart').addEventListener('focus', showExportDir);
+            window.addEventListener('DOMContentLoaded', () => setTimeout(showExportDir, 2500));
+            document.getElementById('cardConverter').addEventListener('mouseenter', showExportDir, { once: true });
             const lbl = document.getElementById('lblConvStatus');
             document.getElementById('btnConvAddFiles').addEventListener('click', () => document.getElementById('fileConvInput').click());
             document.getElementById('fileConvInput').addEventListener('change', (e) => {

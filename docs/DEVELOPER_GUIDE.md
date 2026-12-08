@@ -268,10 +268,14 @@ Generate DLL asks which PC the DLL is for: its Device ID (from that PC's Licence
 
 ## Converter
 
-Developer panel → section 01 → **Converter**. Add files and/or paste direct https:// media links (one per line), choose *Processed audio (WAV)* or *Processed video (WebM, recorded in real time) + audio*, press **Convert**. Each output carries your configuration's sound and the watermark; the configuration itself stays encrypted in Diviora and is never written into the files. If the configuration's boost would be cut off at full scale, the export is processed with 6 dB of headroom (the summary says so). Streaming sites such as YouTube do not allow downloads.
+Developer panel → section 01 → **Converter**. Add files and/or paste direct https:// media links (one per line), choose *Processed audio (WAV)* or *Processed video (WebM, recorded in real time) + audio*, press **Convert**. Each output carries your configuration's sound and the watermark; the configuration itself stays encrypted in Diviora and is never written into the files. If the configuration's boost would be cut off at full scale, the export is processed with 6 dB of headroom (the summary says so). For streaming sites such as YouTube use the screen recorder.
 
 Formats: MP3 (320 kbps, the watermark is verified in the file), WAV, MP4 + MP3, WebM + WAV. MP4 needs a WebView that can record MP4 (current Edge WebView2 on Windows, recent Android System WebView); otherwise the video is saved as WebM and the result says so.
 
 ## Screen recorder (PC)
 
-Developer panel → Converter → **Screen recorder**. Press *Start recording*, choose a screen, window or tab in the Windows picker and tick *Share system audio*. *Stop and save* writes an MP4 (or WebM) to the Desktop, plus an MP3 of the sound if ticked. The video is written to disk while recording. When the Diviora engine runs on the speakers, the recorded sound already has your configuration and watermark and is not processed again. Record only content you have the right to record. On phones, use the phone's own screen recorder (sound: Media) and add the recording to the Converter.
+Developer panel → Converter → **Screen recorder**. Press *Start recording*, choose a screen, window or tab in the Windows picker and tick *Share system audio*. *Stop and save* writes an MP4 (or WebM) to the Desktop, plus an MP3 of the sound if ticked. The video is written to disk while recording. When the Diviora engine runs on the speakers, the recorded sound already has your configuration and watermark and is not processed again. On phones, use the phone's own screen recorder (sound: Media) and add the recording to the Converter.
+
+## Download folder
+
+Converter → **Save to … / Change folder** picks the folder for everything the developer panel saves (converted files, recordings, reports, generated DLLs). It is remembered; the default is the Desktop. On phones files go to Download/Diviora and the app's library.

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased — download folder
+
+- Developer downloads (converter, recordings, reports, DLLs) go to a folder the developer chooses (Converter → Change folder; remembered). Default: Desktop.
+
 ## Unreleased — MP3 / MP4 and a screen recorder
 
 - Converter: processed audio as MP3 (320 kbps; the watermark is checked in the MP3 and the result reported) or WAV; processed video as MP4 (where the WebView can record MP4, else WebM) plus MP3, or WebM plus WAV. MP3 encoding is pure Rust (rusty_mp3, Apache-2.0): no GPL/LGPL code added.
