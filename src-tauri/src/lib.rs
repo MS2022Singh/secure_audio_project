@@ -112,6 +112,7 @@ pub fn run() {
             }
             diviora_client::server::set_app_version(&app.package_info().version.to_string());
             commands::start_background_config_sync();
+            crate::playback::processed::set_live_provider(commands::live_player_config);
             security::alerts::start_monitor();
             // Phones: remove the previous update's installer file (no clutter left behind).
             #[cfg(mobile)]

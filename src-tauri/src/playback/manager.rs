@@ -297,9 +297,14 @@ impl PlaybackManager {
                     Ok(d) => d.convert_samples::<f32>().skip_duration(Duration::from_secs_f64(start_at)),
                     Err(e) => return fail(format!("Could not decode the file: {}", e)),
                 };
-                match process {
-                    Some(cfg) => Box::new(crate::playback::processed::ProcessedSource::new(decoded, &cfg)),
-                    None => Box::new(decoded),
+                if crate::playback::processed::live_available() {
+                    // Follows configuration changes during the track (equalizer on/off etc.).
+                    Box::new(crate::playback::processed::ProcessedSource::live(decoded, process))
+                } else {
+                    match process {
+                        Some(cfg) => Box::new(crate::playback::processed::ProcessedSource::new(decoded, &cfg)),
+                        None => Box::new(decoded),
+                    }
                 }
             };
             rate.store(source.sample_rate(), Ordering::Relaxed);

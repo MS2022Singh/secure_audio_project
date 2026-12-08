@@ -677,6 +677,46 @@ fn reapply_if_locked() -> Result<bool, String> {
     }
     Ok(false)
 }
+/// What the app's own player applies right now (it follows changes during a track): nothing
+/// when the Windows engine already processes the speakers, else the current configuration.
+pub fn live_player_config() -> Option<String> {
+    if system_engine_handles_output() { None } else { effective_config() }
+}
+
+/// Windows: after the equalizer was switched on or off, wait briefly for the Diviora engine in
+/// Windows audio to load the change and say what it does now (stage count only, no values).
+fn engine_switch_note(before: Option<i64>, want_processing: bool) -> String {
+    if !cfg!(windows) { return String::new(); }
+    let fresh = || std::fs::metadata(crate::apo_config::status_path()).and_then(|m| m.modified()).ok()
+        .and_then(|t| t.elapsed().ok()).map(|d| d.as_secs() < 5).unwrap_or(false);
+    if !fresh() { return " Windows audio applies it when sound plays.".into(); }
+    for _ in 0..15 {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        let Some(st) = crate::apo_config::read_status() else { continue };
+        if st.get("embedded_config").and_then(|v| v.as_bool()).unwrap_or(false) {
+            return " ✖ The Diviora engine installed in Windows audio is a generated DLL with a built-in configuration: it ignores on/off and Lock Config. Run Repair to install the normal engine.".into();
+        }
+        let rev = st.get("config_revision").and_then(|v| v.as_i64());
+        if rev.is_some() && rev != before {
+            let stages = st.get("active_stages").and_then(|v| v.as_i64()).unwrap_or(0);
+            return if want_processing && stages > 0 {
+                format!(" ✔ Confirmed: Windows audio now processes with {} stage(s).", stages)
+            } else if !want_processing {
+                if stages > 0 { format!(" ✔ Confirmed: Windows audio now runs only the watermark ({} stage(s)).", stages) }
+                else { " ✔ Confirmed: Windows audio now plays unprocessed sound.".into() }
+            } else {
+                let err = st.get("last_error").and_then(|v| v.as_str()).unwrap_or("");
+                format!(" ✖ Windows audio loaded the change but runs no stages{}.", if err.is_empty() { String::new() } else { format!(" ({})", err) })
+            };
+        }
+    }
+    " ✖ The Diviora engine in Windows audio did not pick up the change within 1.5 s (use Audio diagnosis).".into()
+}
+fn engine_revision() -> Option<i64> {
+    if !cfg!(windows) { return None; }
+    crate::apo_config::read_status().and_then(|st| st.get("config_revision").and_then(|v| v.as_i64()))
+}
+
 /// Developer configuration received from the licence server (activated devices).
 static SYNCED_CONFIG: Mutex<Option<String>> = Mutex::new(None);
 
@@ -1049,8 +1089,10 @@ pub fn upload_apo_profile(profile_data: String, is_enabled: bool, _manager: Stat
         let was_locked = if cfg!(windows) { crate::apo_config::config_path().exists() } else { local_lock_path().exists() };
         if was_locked { *PROFILE_LOCKED.lock().unwrap() = true; }
         *EQ_ENABLED.lock().unwrap() = false;
+        let before = engine_revision();
         let r = apply_system_wide_now()?;
-        return Ok(format!("Equalizer disabled. {}", r));
+        let note = if was_locked { engine_switch_note(before, false) } else { String::new() };
+        return Ok(format!("Equalizer disabled. {}{}", r, note));
     }
     if profile_data == "ENABLE" {
         // Toggle back on with the configuration already uploaded.
@@ -1059,8 +1101,9 @@ pub fn upload_apo_profile(profile_data: String, is_enabled: bool, _manager: Stat
         }
         *EQ_ENABLED.lock().unwrap() = true;
         if *PROFILE_LOCKED.lock().unwrap() {
+            let before = engine_revision();
             let r = apply_system_wide_now()?;
-            return Ok(format!("Equalizer enabled. {}", r));
+            return Ok(format!("Equalizer enabled. {}{}", r, engine_switch_note(before, true)));
         }
         return Ok("Equalizer enabled; press Lock Config to apply it system-wide.".into());
     }

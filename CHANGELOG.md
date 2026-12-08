@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased — changes heard during playback; playing on while minimised
+
+- The app's player (phone and PC) now follows configuration changes while a track plays (equalizer on/off, Lock Config, a new upload, the watermark, or the Windows engine taking over) within about half a second, instead of only from the next track.
+- PC: switching the equalizer on or off now confirms whether the Diviora engine in Windows audio picked up the change (or says why not, e.g. a generated DLL with a built-in configuration is installed).
+- Android: music, videos and links keep playing when the app is minimised or the screen is off; a "Playing" notification is shown meanwhile.
+
 ## Unreleased — locked configuration survives restarts and equalizer off/on
 
 - After an app restart (nothing uploaded yet), changing a setting no longer replaces the locked configuration in Windows audio (or on the phone) with an empty or watermark-only one.

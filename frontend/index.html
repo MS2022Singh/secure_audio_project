@@ -1259,8 +1259,16 @@
             l.innerText = text;
             l.style.color = color || 'var(--primary-green)';
         }
+        // Android: while anything plays (music, a video or a link), the app keeps playing when
+        // minimised or with the screen off (a "Playing" notification is shown meanwhile).
+        let mediaBusy = false;
+        function reportPlaying() {
+            const on = (isPlayingState && !isPausedState) || mediaBusy;
+            try { if (window.DivioraAndroid) window.DivioraAndroid.setPlaying(on); } catch (e) {}
+        }
         function setPlayButton() {
             const playing = isPlayingState && !isPausedState;
+            reportPlaying();
             document.getElementById('btnTogglePlayPause').innerText = playing ? "⏸ Pause" : "▶ Play";
             document.getElementById('boxNowArt').classList.toggle('playing', playing);
         }
@@ -1465,6 +1473,7 @@
             function closeMedia() {
                 vid.pause(); vid.removeAttribute('src'); vid.load(); vid.style.display = 'none';
                 yt.src = 'about:blank'; ytBox.style.display = 'none';
+                mediaBusy = false; reportPlaying();
                 if (blobUrl) { URL.revokeObjectURL(blobUrl); blobUrl = null; }
             }
             function youTubeId(u) {
@@ -1498,6 +1507,9 @@
                 await playVideoSrc(blobUrl);
                 e.target.value = '';
             });
+            vid.addEventListener('play', () => { mediaBusy = true; reportPlaying(); });
+            vid.addEventListener('pause', () => { mediaBusy = false; reportPlaying(); });
+            vid.addEventListener('ended', () => { mediaBusy = false; reportPlaying(); });
             vid.addEventListener('error', () => {
                 if (vid.getAttribute('src')) document.getElementById('lblMediaProcessing').innerText = "✖ This file or link cannot be played here (format not supported, or the link is not a direct media file).";
             });
@@ -1511,6 +1523,7 @@
                     await stopAudioPlayer();
                     yt.src = 'https://www.youtube-nocookie.com/embed/' + encodeURIComponent(id) + '?autoplay=1&rel=0';
                     ytBox.style.display = 'block';
+                    mediaBusy = true; reportPlaying();
                     showProcessing();
                 } else {
                     await playVideoSrc(u);
