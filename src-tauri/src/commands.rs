@@ -214,6 +214,13 @@ fn effect_line(text: &str, device: &str, channels: usize) -> String {
 /// Make Windows audio use exactly the current settings now (asking for administrator
 /// permission if this app is not running as Administrator). Empty = pass-through.
 fn apply_system_wide_now() -> Result<String, String> {
+    // After a restart nothing is uploaded yet (the configuration is never kept as text): a
+    // settings change must then not replace the locked configuration with an empty or
+    // watermark-only one. Remove (equalizer off) still works.
+    let locked_exists = if cfg!(windows) { crate::apo_config::config_path().exists() } else { local_lock_path().exists() };
+    if STAGED_PROFILE.lock().unwrap().is_none() && *EQ_ENABLED.lock().unwrap() && locked_exists {
+        return Ok("The locked configuration is unchanged (upload it again to change its settings).".into());
+    }
     if !cfg!(windows) {
         // Phone: keep the locked copy for this app's player in step with the settings.
         if *PROFILE_LOCKED.lock().unwrap() || local_lock_path().exists() {
@@ -659,6 +666,9 @@ pub fn relaunch_as_admin(app: AppHandle) -> Result<(), String> {
 /// administrator prompt (app running elevated). Otherwise the change is applied by the next
 /// Lock Config (one prompt), instead of a Windows prompt on every toggle.
 fn reapply_if_locked() -> Result<bool, String> {
+    if STAGED_PROFILE.lock().unwrap().is_none() && *EQ_ENABLED.lock().unwrap() {
+        return Ok(false); // nothing uploaded in this session: keep the locked configuration as it is
+    }
     if !cfg!(windows) {
         return Ok(!apply_system_wide_now()?.is_empty());
     }
@@ -1034,7 +1044,10 @@ pub fn upload_apo_profile(profile_data: String, is_enabled: bool, _manager: Stat
         return Ok(format!("Configuration removed from Diviora and from Windows audio. {}", r));
     }
     if !is_enabled {
-        // Equalizer off = pass-through right away (an active watermark keeps running).
+        // Equalizer off = pass-through right away (an active watermark keeps running). Remember
+        // that it was locked, so switching the equalizer on again restores it system-wide.
+        let was_locked = if cfg!(windows) { crate::apo_config::config_path().exists() } else { local_lock_path().exists() };
+        if was_locked { *PROFILE_LOCKED.lock().unwrap() = true; }
         *EQ_ENABLED.lock().unwrap() = false;
         let r = apply_system_wide_now()?;
         return Ok(format!("Equalizer disabled. {}", r));

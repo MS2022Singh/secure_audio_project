@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased — locked configuration survives restarts and equalizer off/on
+
+- After an app restart (nothing uploaded yet), changing a setting no longer replaces the locked configuration in Windows audio (or on the phone) with an empty or watermark-only one.
+- Switching the equalizer off and on again restores the locked configuration system-wide instead of asking for Lock Config.
+
 ## Unreleased — sound fingerprint instead of structure
 
 - Configuration confidentiality is a hard rule (SECURITY.md). Audio Diagnosis no longer lists the configuration's stages; it shows a one-way sound fingerprint, on the phone and on the PC, plus a coarse summary (loudness, tone change, mixing). Equal codes mean the phone processes sound exactly as the PC.
