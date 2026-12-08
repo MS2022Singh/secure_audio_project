@@ -1110,7 +1110,10 @@ pub fn get_export_dir() -> Result<String, String> {
 #[tauri::command]
 pub async fn choose_export_dir(app: AppHandle) -> Result<String, String> {
     require_developer()?;
-    if cfg!(target_os = "android") { return Err("On phones downloads go to Download/Diviora and the app's library.".into()); }
+    #[cfg(mobile)]
+    { let _ = app; return Err("On phones downloads go to Download/Diviora and the app's library.".into()); }
+    #[cfg(not(mobile))]
+    {
     use tauri_plugin_dialog::DialogExt;
     let start = export_dir();
     let picked = tauri::async_runtime::spawn_blocking(move || app.dialog().file().set_directory(start).blocking_pick_folder())
@@ -1123,6 +1126,7 @@ pub async fn choose_export_dir(app: AppHandle) -> Result<String, String> {
     if let Some(d) = export_dir_setting().parent() { let _ = fs::create_dir_all(d); }
     fs::write(export_dir_setting(), dir.display().to_string()).map_err(|e| e.to_string())?;
     Ok(dir.display().to_string())
+    }
 }
 
 /// Repository root (developer machine running from source), if any.
