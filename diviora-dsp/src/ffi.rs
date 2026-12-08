@@ -49,6 +49,10 @@ pub extern "C" fn dvr_engine_create(
         // SAFETY: caller guarantees `text` points to `text_len` readable bytes.
         let bytes = unsafe { std::slice::from_raw_parts(text, text_len) };
         let s = String::from_utf8_lossy(bytes);
+        // Builds with the developer's public key play only configurations the developer signed.
+        if !crate::signing::allowed(&s) {
+            return (std::ptr::null_mut(), 0, 0);
+        }
         // If:/Eval:/backticks are evaluated for this exact stream (rate, channels, device).
         let dev = utf16_to_string(device_name).unwrap_or_default();
         // "Speakers (Realtek(R) Audio) {guid}" -> name + GUID for If:/Eval: variables.
@@ -176,13 +180,23 @@ mod tests {
 /// `dvr_bytes_free`. Returns null if the block was changed or damaged.
 #[no_mangle]
 pub extern "C" fn dvr_embedded_open(blob: *const u8, blob_len: usize, out_len: *mut usize) -> *mut u8 {
+    dvr_embedded_open_on(blob, blob_len, std::ptr::null(), 0, out_len)
+}
+
+/// As `dvr_embedded_open`, on the PC with this MachineGuid (UTF-8, from
+/// HKLM\SOFTWARE\Microsoft\Cryptography), needed for a DLL sealed for one PC.
+#[no_mangle]
+pub extern "C" fn dvr_embedded_open_on(blob: *const u8, blob_len: usize, guid: *const u8, guid_len: usize, out_len: *mut usize) -> *mut u8 {
     if blob.is_null() || out_len.is_null() || blob_len == 0 || blob_len > crate::embedded::MAX_BLOB {
         return std::ptr::null_mut();
     }
     catch_unwind(AssertUnwindSafe(|| {
         // SAFETY: caller guarantees `blob` points to `blob_len` readable bytes.
         let data = unsafe { std::slice::from_raw_parts(blob, blob_len) };
-        match crate::embedded::open_blob(data) {
+        let guid = if guid.is_null() || guid_len == 0 || guid_len > 256 { None } else {
+            std::str::from_utf8(unsafe { std::slice::from_raw_parts(guid, guid_len) }).ok().map(str::to_string)
+        };
+        match crate::embedded::open_blob_on(data, guid.as_deref()) {
             Ok(text) => {
                 let boxed: Box<[u8]> = text.into_bytes().into_boxed_slice();
                 unsafe { *out_len = boxed.len() };
@@ -203,4 +217,14 @@ pub extern "C" fn dvr_bytes_free(p: *mut u8, len: usize) {
         for x in b.iter_mut() { std::ptr::write_volatile(x, 0); }
         drop(b);
     }));
+}
+
+/// 1 if this build may play `text` (developer-signed, or no developer key built in), else 0.
+#[no_mangle]
+pub extern "C" fn dvr_config_allowed(text: *const u8, text_len: usize) -> i32 {
+    if text.is_null() { return 0; }
+    catch_unwind(AssertUnwindSafe(|| {
+        let t = String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(text, text_len) });
+        crate::signing::allowed(&t) as i32
+    })).unwrap_or(0)
 }

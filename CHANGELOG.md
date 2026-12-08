@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased — developer signing, PC-bound DLLs
+
+- Developer signing key (Ed25519): create once, passphrase-protected backup, import on other developer devices. Configurations are signed when locked, published or sealed. Builds with the repository variable `DIVIORA_SIGNING_PUBKEY` play only signed configurations (Windows engine and phone player); CI verifies an unsigned configuration is refused.
+- Generate DLL can seal a configuration for one PC (by Device ID); it plays normal sound on any other PC. CI tests both.
+- Comment lines are removed from configurations before they leave the developer panel.
+- README: features and protection overview.
+
 ## Unreleased — phone plays 7.1 configurations with their tone
 
 - The phone chose the plain-stereo layout for configurations written for 7.1 speakers because their loudness change scored as "the biggest change"; only 9 of the configuration's stages ran and the tone shaping (on centre / surround channels) was dropped. The plan now scores tone and channel mixing, not loudness, and uses the 7.1 layout (folded to stereo) when the configuration runs more of its lines there.

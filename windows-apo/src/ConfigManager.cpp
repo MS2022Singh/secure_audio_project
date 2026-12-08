@@ -7,6 +7,7 @@
 #include <thread>
 
 #pragma comment(lib, "crypt32.lib")
+#pragma comment(lib, "advapi32.lib")
 
 // File format of config.dvr (written by the Diviora app, src-tauri/src/apo_config.rs):
 //   bytes 0..4  "DVRC"
@@ -135,8 +136,14 @@ bool ConfigManager::LoadEmbedded() {
                 std::string blob(len, '\0');
                 pos.QuadPart = size.QuadPart - 12 - len;
                 if (SetFilePointerEx(h, pos, nullptr, FILE_BEGIN) && ReadFile(h, &blob[0], len, &got, nullptr) && got == len) {
+                    // This PC's MachineGuid: a DLL sealed for one PC opens only there.
+                    char guid[128] = {};
+                    DWORD gtype = 0, gsize = sizeof(guid) - 1;
+                    if (RegGetValueA(HKEY_LOCAL_MACHINE, "SOFTWARE\\Microsoft\\Cryptography", "MachineGuid",
+                                     RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY, &gtype, guid, &gsize) != ERROR_SUCCESS) guid[0] = 0;
                     size_t outLen = 0;
-                    uint8_t* p = dvr_embedded_open(reinterpret_cast<const uint8_t*>(blob.data()), blob.size(), &outLen);
+                    uint8_t* p = dvr_embedded_open_on(reinterpret_cast<const uint8_t*>(blob.data()), blob.size(),
+                                                      reinterpret_cast<const uint8_t*>(guid), strlen(guid), &outLen);
                     if (p) {
                         text.assign(reinterpret_cast<char*>(p), outLen);
                         dvr_bytes_free(p, outLen);
@@ -153,7 +160,9 @@ bool ConfigManager::LoadEmbedded() {
     std::lock_guard<std::mutex> g(m_mutex);
     m_embedded = true;
     m_text = text;
-    if (text.empty()) m_lastError = L"sealed configuration in this DLL was altered (pass-through)";
+    if (text.empty()) m_lastError = L"sealed configuration in this DLL was altered or sealed for another PC (pass-through)";
+    else if (!dvr_config_allowed(reinterpret_cast<const uint8_t*>(text.data()), text.size()))
+        m_lastError = L"configuration in this DLL is not signed by the developer (pass-through)";
     if (!text.empty()) SecureZeroMemory(&text[0], text.size());
     return true;
 }
@@ -216,6 +225,8 @@ bool ConfigManager::ReloadIfChanged() {
 
     m_lastSize = size;
     m_lastWrite = fad.ftLastWriteTime;
+    if (error.empty() && !newText.empty() && !dvr_config_allowed(reinterpret_cast<const uint8_t*>(newText.data()), newText.size()))
+        error = L"configuration is not signed by the developer (pass-through)";
     m_lastError = error.empty() ? L"none" : error;
     DvrLog(L"Config reload: %u bytes on disk, %u bytes of config text, error=%s",
            (unsigned)size, (unsigned)newText.size(), m_lastError.c_str());

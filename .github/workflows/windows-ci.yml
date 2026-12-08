@@ -39,7 +39,17 @@ jobs:
           # Altered: the sealed block is rejected and config.dvr is still ignored -> 0 dB, never -24 dB or silence.
           .\apo_selftest.exe --sealed "$PWD\tampered_test.dll" 0
           if ($LASTEXITCODE -ne 0) { exit 1 }
-          Remove-Item sealed_test.dll, tampered_test.dll
+          # Sealed for this PC: plays; sealed for another PC: normal sound.
+          $guid = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Cryptography').MachineGuid
+          Push-Location ..\..\..\diviora-dsp
+          cargo run --release --example seal_dll -- ..\windows-apo\build\Release\DivioraAPO.dll "Preamp: -7 dB\n" ..\windows-apo\build\Release\bound_here.dll --guid $guid
+          cargo run --release --example seal_dll -- ..\windows-apo\build\Release\DivioraAPO.dll "Preamp: -7 dB\n" ..\windows-apo\build\Release\bound_other.dll --guid 00000000-1111-2222-3333-444444444444
+          Pop-Location
+          .\apo_selftest.exe --sealed "$PWD\bound_here.dll" -7
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          .\apo_selftest.exe --sealed "$PWD\bound_other.dll" 0
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Remove-Item sealed_test.dll, tampered_test.dll, bound_here.dll, bound_other.dll
 
       - name: Sync service build (diviora-sync)
         working-directory: diviora-sync
@@ -74,6 +84,26 @@ jobs:
           "TAURI_SIGNING_PRIVATE_KEY=$((Get-Content .github/test-signing/updater-test.key -Raw).Trim())" >> $env:GITHUB_ENV
           "TAURI_SIGNING_PRIVATE_KEY_PASSWORD=diviora-test" >> $env:GITHUB_ENV
           Get-Content src-tauri/tauri.ci.json
+
+      # The tests above use unsigned configurations, so they run on a build without the key.
+      # With the repository variable DIVIORA_SIGNING_PUBKEY set (the developer's public key,
+      # not a secret), the shipped engine and app play only developer-signed configurations.
+      - name: Build in the developer's signing key (if set) and check unsigned configurations are refused
+        if: ${{ vars.DIVIORA_SIGNING_PUBKEY != '' }}
+        shell: pwsh
+        env:
+          DIVIORA_SIGNING_PUBKEY: ${{ vars.DIVIORA_SIGNING_PUBKEY }}
+        run: |
+          "DIVIORA_SIGNING_PUBKEY=$env:DIVIORA_SIGNING_PUBKEY" >> $env:GITHUB_ENV
+          cmd /c windows-apo\build_native_apo.bat
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          cd diviora-dsp
+          cargo run --release --example seal_dll -- ..\windows-apo\build\Release\DivioraAPO.dll "Preamp: -9 dB\n" ..\windows-apo\build\Release\unsigned_test.dll
+          cd ..\windows-apo\build\Release
+          # Unsigned: normal sound (0 dB), never the -9 dB inside nor the -24 dB config.dvr.
+          .\apo_selftest.exe --sealed "$PWD\unsigned_test.dll" 0
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Remove-Item unsigned_test.dll
 
       - name: Build the Windows installer (unsigned test build)
         run: |
@@ -156,6 +186,8 @@ jobs:
         run: cargo test --release
 
       - name: Build the optimised Android APK (64-bit and 32-bit phones, plus x86_64 for the emulator test)
+        env:
+          DIVIORA_SIGNING_PUBKEY: ${{ vars.DIVIORA_SIGNING_PUBKEY }}
         run: |
           export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
           npm install

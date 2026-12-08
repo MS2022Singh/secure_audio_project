@@ -26,6 +26,12 @@ void dvr_engine_destroy(DvrEngine* engine);
 // dvr_bytes_free) or NULL if the block was changed or damaged.
 uint8_t* dvr_embedded_open(const uint8_t* blob, size_t blob_len, size_t* out_len);
 void dvr_bytes_free(uint8_t* p, size_t len);
+// Same, for a DLL sealed for one PC: guid = this PC's MachineGuid (UTF-8).
+uint8_t* dvr_embedded_open_on(const uint8_t* blob, size_t blob_len, const uint8_t* guid, size_t guid_len, size_t* out_len);
+
+// 1 if this build may play the configuration (signed by the developer, or no developer key
+// built in), else 0. dvr_engine_create applies the same rule.
+int32_t dvr_config_allowed(const uint8_t* text, size_t text_len);
 
 #ifdef __cplusplus
 }

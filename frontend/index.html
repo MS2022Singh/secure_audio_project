@@ -593,6 +593,18 @@
                     <p style="font-size: 12.5px; color: var(--text-muted); margin: 0 0 10px 0; line-height: 1.5;">Wrong-password lockouts, debuggers, altered locked configurations, a licence tried on a second device, wrong developer tokens. Only the kind of event and the time are recorded (devices as a short code): never configuration data or passwords.</p>
                     <div id="boxSecurityAlerts" style="font-size: 12.5px; max-height: 260px; overflow-y: auto;"></div>
                 </div>
+                <div class="card" id="cardSigningKey">
+                    <h3 style="margin: 0 0 12px 0;">✍️ Developer Signing Key</h3>
+                    <p style="font-size: 12.5px; color: var(--text-muted); margin: 0 0 12px 0; line-height: 1.5;">Every configuration you lock, publish or seal into a DLL is signed with this key. Builds made with your public key play only configurations you signed, so nobody else can configure Diviora, and any change to a configuration makes it play normal sound. The key never leaves your devices; keep its backup file on two offline drives.</p>
+                    <div id="lblSigningStatus" style="font-size: 13px; margin-bottom: 10px; line-height: 1.55; word-break: break-all;">Loading...</div>
+                    <input type="password" id="txtSigningPass" placeholder="Backup passphrase (12+ characters)" style="margin-bottom: 10px;" />
+                    <div style="display:flex; gap:10px; flex-wrap: wrap;">
+                        <button class="btn-outline-green" id="btnCreateSigningKey">Create signing key</button>
+                        <button class="btn-dark" id="btnExportSigningKey">Export backup</button>
+                        <button class="btn-dark" id="btnImportSigningKey">Import backup</button>
+                    </div>
+                    <input type="file" id="fileSigningBackup" style="display:none;" accept=".dvrkey" />
+                </div>
                 <div class="card">
                     <h3 style="margin: 0 0 12px 0;">🔐 Developer Password</h3>
                     <p style="font-size: 12.5px; color: var(--text-muted); margin: 0 0 12px 0; line-height: 1.5;">Change the password <b>on this device</b>: it works immediately here and the old one stops working here. To use the new password on your other devices too, change it there the same way (enter your current password there). Users cannot create a developer password: the change only works with the real current password or recovery key.</p>
@@ -1025,6 +1037,7 @@
                     refreshLicenceState('developer');
                     loadSecurityAlerts();
                     loadInstallations();
+                    refreshSigningStatus();
                 } else {
                     document.getElementById('lblMasterAuthError').innerText = "Invalid Access Token";
                 }
@@ -1787,10 +1800,51 @@
         // Generate DLL (developer only): the engine DLL with this configuration sealed inside.
         document.getElementById('btnGenerateConfigDll').addEventListener('click', async (e) => {
             const b = e.currentTarget, t = b.textContent;
+            const isMobile = document.body.classList.contains('mobile');
+            const id = prompt("Which PC is the DLL for?\n\nEnter its Device ID (DIVIORA-HWID-..., shown in that PC's Licence screen)" +
+                (isMobile ? "" : ", or leave empty for THIS PC") + ".\nType \"any\" for a DLL that works on every PC.", "");
+            if (id === null) return;
             b.disabled = true; b.textContent = '⚙ Generating...';
-            try { alert(await invokeCmd('generate_config_dll')); }
+            try { alert(await invokeCmd('generate_config_dll', { deviceId: id })); }
             catch (err) { alert("Generate DLL failed: " + err); }
             finally { b.disabled = false; b.textContent = t; }
+        });
+
+        // Developer signing key
+        async function refreshSigningStatus() {
+            const lbl = document.getElementById('lblSigningStatus');
+            try {
+                const st = await invokeCmd('signing_status');
+                const parts = [];
+                parts.push(st.has_key ? `✔ Signing key on this device. Public key: <code>${htmlEsc(st.public_key)}</code>` : '✖ No signing key on this device: configurations are not signed.');
+                if (st.enforced_build) parts.push(st.built_in_matches === false ? '✖ This build trusts a DIFFERENT public key: your configurations will play normal sound. Import the right backup.' : '✔ This build plays only signed configurations.');
+                else parts.push('This build accepts unsigned configurations. To enforce signing, set the GitHub repository variable DIVIORA_SIGNING_PUBKEY to the public key above; the next build enforces it.');
+                lbl.innerHTML = parts.join('<br>');
+                lbl.style.color = (st.has_key && st.built_in_matches !== false) ? 'var(--primary-green)' : 'var(--text-muted)';
+                document.getElementById('btnCreateSigningKey').style.display = st.has_key ? 'none' : '';
+                document.getElementById('btnExportSigningKey').style.display = st.has_key ? '' : 'none';
+            } catch (e) { lbl.textContent = String(e); }
+        }
+        document.getElementById('btnCreateSigningKey').addEventListener('click', async () => {
+            const pass = document.getElementById('txtSigningPass').value;
+            if (!confirm("Create your signing key now? Keep the backup file and its passphrase safe: a lost key means configurations can no longer be signed for builds that trust it.")) return;
+            try { alert(await invokeCmd('create_signing_key', { passphrase: pass })); document.getElementById('txtSigningPass').value = ''; }
+            catch (e) { alert("Create signing key failed: " + e); }
+            refreshSigningStatus();
+        });
+        document.getElementById('btnExportSigningKey').addEventListener('click', async () => {
+            try { alert(await invokeCmd('export_signing_backup', { passphrase: document.getElementById('txtSigningPass').value })); document.getElementById('txtSigningPass').value = ''; }
+            catch (e) { alert("Export failed: " + e); }
+        });
+        document.getElementById('btnImportSigningKey').addEventListener('click', () => document.getElementById('fileSigningBackup').click());
+        document.getElementById('fileSigningBackup').addEventListener('change', async (e) => {
+            const f = e.target.files[0]; e.target.value = '';
+            if (!f) return;
+            const buf = new Uint8Array(await f.arrayBuffer());
+            let bin = ''; for (let i = 0; i < buf.length; i++) bin += String.fromCharCode(buf[i]);
+            try { alert(await invokeCmd('import_signing_key', { backupB64: btoa(bin), passphrase: document.getElementById('txtSigningPass').value })); document.getElementById('txtSigningPass').value = ''; }
+            catch (err) { alert("Import failed: " + err); }
+            refreshSigningStatus();
         });
 
         // Publish to users (end-to-end encrypted, per device)

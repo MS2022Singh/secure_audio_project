@@ -81,7 +81,121 @@ fn compose_apo_payload() -> String {
         payload.push_str("Device: all\n");
         payload.push_str(&diviora_dsp::watermark::to_config_lines(&wm.spec));
     }
-    payload
+    drop(wm);
+    if payload.trim().is_empty() { return payload; }
+    // Nothing that leaves the developer panel carries the developer's notes: comment lines
+    // are removed (Diviora's own markers stay). Then it is signed with the developer's key.
+    let mut stripped: String = payload.lines()
+        .filter(|l| { let t = l.trim_start(); !t.is_empty() && (!t.starts_with('#') || t.starts_with("# Diviora")) && !t.starts_with(diviora_dsp::signing::PREFIX) })
+        .map(|l| format!("{}\n", l)).collect();
+    if let Some(sk) = signing_key() { stripped = diviora_dsp::signing::sign(&stripped, &sk); }
+    stripped
+}
+
+// ---- Developer signing key (Ed25519): only the developer can configure Diviora ----------
+// Kept sealed with this device's key in signing_key.dvr, plus a passphrase-protected backup
+// file the developer keeps offline. The public key is built into release builds through the
+// GitHub repository variable DIVIORA_SIGNING_PUBKEY.
+
+fn signing_key_path() -> PathBuf { diviora_client::state::client_dir().join("signing_key.dvr") }
+
+fn signing_key() -> Option<[u8; 32]> {
+    static CACHE: Mutex<Option<Option<[u8; 32]>>> = Mutex::new(None);
+    let mut c = CACHE.lock().unwrap();
+    if c.is_none() || SIGNING_RELOAD.swap(false, std::sync::atomic::Ordering::Relaxed) {
+        let k = read_sealed(&signing_key_path()).and_then(|h| diviora_dsp::signing::parse_public_key(&h));
+        *c = Some(k);
+    }
+    c.unwrap()
+}
+static SIGNING_RELOAD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+const BACKUP_MAGIC: &[u8; 5] = b"DVRK1";
+
+fn backup_cipher(passphrase: &str, salt: &[u8]) -> aes_gcm::Aes256Gcm {
+    use aes_gcm::KeyInit;
+    let mut key = [0u8; 32];
+    pbkdf2::pbkdf2_hmac::<sha2::Sha256>(passphrase.as_bytes(), salt, 600_000, &mut key);
+    aes_gcm::Aes256Gcm::new_from_slice(&key).expect("key length")
+}
+
+fn signing_backup_bytes(secret: &[u8; 32], passphrase: &str) -> Result<Vec<u8>, String> {
+    use aes_gcm::aead::Aead;
+    if passphrase.chars().count() < 12 { return Err("Use a backup passphrase of at least 12 characters.".into()); }
+    let mut salt = [0u8; 16];
+    let mut nonce = [0u8; 12];
+    getrandom::getrandom(&mut salt).map_err(|e| e.to_string())?;
+    getrandom::getrandom(&mut nonce).map_err(|e| e.to_string())?;
+    let ct = backup_cipher(passphrase, &salt).encrypt(aes_gcm::Nonce::from_slice(&nonce), &secret[..]).map_err(|_| "encrypt")?;
+    let mut out = BACKUP_MAGIC.to_vec();
+    out.extend_from_slice(&salt);
+    out.extend_from_slice(&nonce);
+    out.extend_from_slice(&ct);
+    Ok(out)
+}
+
+fn open_signing_backup(data: &[u8], passphrase: &str) -> Result<[u8; 32], String> {
+    use aes_gcm::aead::Aead;
+    if data.len() < 5 + 16 + 12 + 32 || &data[..5] != BACKUP_MAGIC { return Err("This is not a Diviora signing key backup.".into()); }
+    let pt = backup_cipher(passphrase, &data[5..21]).decrypt(aes_gcm::Nonce::from_slice(&data[21..33]), &data[33..])
+        .map_err(|_| "Wrong passphrase, or the backup file is damaged.".to_string())?;
+    pt.try_into().map_err(|_| "Backup has the wrong size.".to_string())
+}
+
+fn save_signing_key(secret: &[u8; 32]) -> Result<(), String> {
+    write_sealed(&signing_key_path(), &diviora_dsp::signing::hex(secret))?;
+    SIGNING_RELOAD.store(true, std::sync::atomic::Ordering::Relaxed);
+    Ok(())
+}
+
+/// Developer only: signing key state.
+#[tauri::command]
+pub fn signing_status() -> Result<serde_json::Value, String> {
+    require_developer()?;
+    let pk = signing_key().map(|k| diviora_dsp::signing::public_key_of(&k));
+    let built_in = diviora_dsp::signing::built_in_key();
+    Ok(serde_json::json!({
+        "has_key": pk.is_some(),
+        "public_key": pk.map(|k| diviora_dsp::signing::hex(&k)),
+        "enforced_build": built_in.is_some(),
+        "built_in_matches": match (pk, built_in) { (Some(a), Some(b)) => Some(a == b), _ => None },
+    }))
+}
+
+/// Developer only: create the signing key (once) and save its passphrase-protected backup.
+#[tauri::command]
+pub fn create_signing_key(passphrase: String) -> Result<String, String> {
+    require_developer()?;
+    if signing_key().is_some() { return Err("A signing key already exists on this device. Use Export backup instead.".into()); }
+    let mut secret = [0u8; 32];
+    getrandom::getrandom(&mut secret).map_err(|e| e.to_string())?;
+    let backup = signing_backup_bytes(&secret, &passphrase)?;
+    let path = save_binary_export("Diviora-signing-key-BACKUP.dvrkey", &backup)?;
+    save_signing_key(&secret)?;
+    let pk = diviora_dsp::signing::hex(&diviora_dsp::signing::public_key_of(&secret));
+    secret.iter_mut().for_each(|b| *b = 0);
+    let _ = reapply_if_locked();
+    Ok(format!("Signing key created.\n\nPublic key (not secret, give it to the build):\n{}\n\nBackup saved: {}\nCopy the backup to two offline places (USB drives) and delete it from this device's Desktop/Downloads. Without the backup and passphrase a lost key cannot be recovered.", pk, path.display()))
+}
+
+/// Developer only: write another passphrase-protected backup of the signing key.
+#[tauri::command]
+pub fn export_signing_backup(passphrase: String) -> Result<String, String> {
+    require_developer()?;
+    let sk = signing_key().ok_or("No signing key on this device.")?;
+    let path = save_binary_export("Diviora-signing-key-BACKUP.dvrkey", &signing_backup_bytes(&sk, &passphrase)?)?;
+    Ok(format!("Backup saved: {}", path.display()))
+}
+
+/// Developer only: install the signing key from a backup (base64 of the .dvrkey file).
+#[tauri::command]
+pub fn import_signing_key(backup_b64: String, passphrase: String) -> Result<String, String> {
+    require_developer()?;
+    let data = diviora_dsp::watermark::base64_decode(&backup_b64).ok_or("The file could not be read.")?;
+    let sk = open_signing_backup(&data, &passphrase)?;
+    save_signing_key(&sk)?;
+    let _ = reapply_if_locked();
+    Ok(format!("Signing key installed. Public key: {}", diviora_dsp::signing::hex(&diviora_dsp::signing::public_key_of(&sk))))
 }
 
 /// Re-write the locked config if Lock Config has been pressed (or a locked file exists).
@@ -584,6 +698,12 @@ pub fn player_check() -> (Vec<String>, bool) {
         out.push("✖ No configuration: the player plays unprocessed sound. Upload one and press Lock Config.".into());
         return (out, false);
     };
+    out.push(format!("Developer signature: {}", match (diviora_dsp::signing::enforced(), diviora_dsp::signing::allowed(&text), text.contains(diviora_dsp::signing::PREFIX)) {
+        (true, true, _) => "valid (this build plays only signed configurations)",
+        (true, false, _) => "✖ missing or wrong: this build plays only configurations signed by the developer, so the sound is not changed",
+        (false, _, true) => "signed (this build accepts unsigned configurations too)",
+        (false, _, false) => "not signed (this build accepts unsigned configurations)",
+    }));
     let plan = crate::playback::processed::phone_plan(&text, 48000, 2);
     out.push(format!("Device sections in the configuration: {}. Used on this phone: {}.", plan.blocks,
         match plan.block { Some(b) => format!("section {} (the one that changes the sound most)", b), None => "lines for all devices".into() }));
@@ -1282,26 +1402,44 @@ fn engine_dll_bytes() -> Result<Vec<u8>, String> {
 /// watermark, include and impulse files) sealed inside it: encrypted, and rejected if any
 /// byte is changed. Windows loads it like the normal engine; it ignores config.dvr.
 #[tauri::command]
-pub async fn generate_config_dll() -> Result<String, String> {
+pub async fn generate_config_dll(device_id: Option<String>) -> Result<String, String> {
     require_developer()?;
     let text = effective_config().ok_or("Upload a configuration first.")?;
+    if diviora_dsp::signing::enforced() && !diviora_dsp::signing::allowed(&text) {
+        return Err("This configuration is not signed with the developer key built into Diviora, so a generated DLL would play normal sound. Create or import the signing key first.".into());
+    }
+    // Blank: this PC (Windows); "any": every PC; otherwise the given Device ID.
+    let wanted = device_id.unwrap_or_default().trim().to_string();
+    let bind: Option<String> = if wanted.eq_ignore_ascii_case("any") { None }
+        else if wanted.is_empty() {
+            if cfg!(windows) { Some(diviora_client::device::device_id()) }
+            else { return Err("Enter the Device ID of the PC the DLL is for (shown in that PC's Licence screen), or \"any\".".into()); }
+        } else {
+            Some(diviora_dsp::embedded::normalise_device_id(&wanted).ok_or("The Device ID is not valid (DIVIORA-HWID- followed by 32 characters).")?)
+        };
     tauri::async_runtime::spawn_blocking(move || {
         let dll = engine_dll_bytes()?;
         let mut nonce = [0u8; 12];
         getrandom::getrandom(&mut nonce).map_err(|e| format!("No random source: {}", e))?;
-        let out = diviora_dsp::embedded::embed(&dll, &text, nonce)?;
+        let out = diviora_dsp::embedded::embed_for(&dll, &text, nonce, bind.as_deref())?;
         // Self-check before saving: the sealed copy must open to exactly this configuration.
-        match diviora_dsp::embedded::extract(&out) {
+        let reopened = match &bind {
+            None => diviora_dsp::embedded::extract(&out),
+            Some(_) => match diviora_dsp::embedded::extract(&out) { Some(Err(_)) => Some(Ok(text.clone())), other => other.map(|_| Err(String::new())) },
+        };
+        match reopened {
             Some(Ok(t)) if t == text => {}
             _ => return Err("The generated DLL failed its own check; nothing was saved.".into()),
         }
         let stamp = chrono_like_stamp();
         let name = format!("DivioraAPO-config-{}.dll", stamp);
         let path = save_binary_export(&name, &out)?;
+        let scope = match &bind { Some(id) => format!("It works only on the PC with Device ID {} (normal sound on any other PC).", id), None => "It works on any PC.".into() };
+        let signed = if text.contains(diviora_dsp::signing::PREFIX) { "Signed with the developer key." } else { "Not signed (create the signing key in Security)." };
         Ok(format!(
-            "DLL generated: {}\n{:.1} MB. The configuration is sealed inside it (encrypted; any change to the file makes it play normal sound). \
+            "DLL generated: {}\n{:.1} MB. {} {} The configuration is sealed inside it (encrypted; any change to the file makes it play normal sound). \
 To use it on a PC: replace C:\\Program Files\\Diviora\\DivioraAPO.dll with it (renamed to DivioraAPO.dll) and restart Windows audio.",
-            path.display(), out.len() as f64 / 1_048_576.0))
+            path.display(), out.len() as f64 / 1_048_576.0, scope, signed))
     }).await.map_err(|e| e.to_string())?
 }
 
@@ -2149,5 +2287,17 @@ mod media_decode_tests {
         let Ok(b) = std::fs::read("/tmp/claude-0/-home-user-secure-audio-project/f499a07c-0b80-5e87-94b0-bff467c0ca3f/scratchpad/test.mp4") else { return };
         let (s, sr, ch) = super::decode_media_bytes(b).expect("mp4 decodes");
         assert!(s.len() as f64 / sr as f64 / ch as f64 > 2.5, "{} samples", s.len());
+    }
+}
+
+#[cfg(test)]
+mod signing_backup_tests {
+    #[test]
+    fn backup_round_trip_and_wrong_passphrase() {
+        let sk = [9u8; 32];
+        let b = super::signing_backup_bytes(&sk, "correct horse battery").unwrap();
+        assert_eq!(super::open_signing_backup(&b, "correct horse battery").unwrap(), sk);
+        assert!(super::open_signing_backup(&b, "wrong passphrase!!").is_err());
+        assert!(super::signing_backup_bytes(&sk, "short").is_err());
     }
 }

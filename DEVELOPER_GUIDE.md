@@ -127,3 +127,16 @@ Android does not allow installing an older version over a newer one. To roll bac
 - On a phone the engine is fetched from the current test build (nothing is sent); on Windows the installed copy is used.
 - Limit: the key is built into the code. Ordinary tools cannot read or change the configuration, but an expert reverse engineering the DLL could recover it; no software that must run a configuration can prevent that.
 - Checked on every build: CI seals `Preamp: -9 dB` into a copy, and `apo_selftest.exe --sealed` confirms -9 dB with a conflicting config.dvr present, and 0 dB (pass-through) for a copy with one altered byte.
+
+## Developer signing key (only the developer can configure Diviora)
+
+**Developer panel → Security → ✍️ Developer Signing Key.**
+
+1. Type a backup passphrase (12+ characters) and press **Create signing key** (once, on your main PC). It shows your **public key** and saves `Diviora-signing-key-BACKUP.dvrkey` (encrypted with the passphrase).
+2. Copy the backup file to two offline USB drives, then delete it from the Desktop/Downloads. Keep the passphrase separately. Without both, a lost key cannot be recovered.
+3. On GitHub: **Settings → Secrets and variables → Actions → Variables → New repository variable**: name `DIVIORA_SIGNING_PUBKEY`, value = the public key (64 characters). It is not a secret. From the next build, the Windows engine and the apps play **only** configurations signed with your key; everything else plays normal sound. CI checks this on every build.
+4. On another developer device (for example your phone): **Import backup** with the same passphrase.
+
+From then on Lock Config, Publish and Generate DLL sign automatically, and comment lines are removed first. Audio Diagnosis shows the signature state. Changing the key later means a new build with the new public key; configurations signed with the old key then stop playing.
+
+Generate DLL asks which PC the DLL is for: its Device ID (from that PC's Licence screen), empty for this PC (Windows), or `any`. A DLL for one PC plays normal sound on every other PC.

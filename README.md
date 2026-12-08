@@ -25,6 +25,29 @@ Test builds aren't code-signed. Windows SmartScreen may say "Windows protected y
 | **Legal** | [Licence](LICENSE.txt) · [Third-party notices](THIRD_PARTY_NOTICES.md) · [Security](SECURITY.md) |
 | **Changes** | [Changelog](CHANGELOG.md) |
 
+## Features
+
+- **System-wide sound on Windows**: a native audio processing object (APO) inside Windows audio, compatible with Equalizer APO 1.4.2 configurations (filters, GraphicEQ, convolution, Copy/Channel routing, If/Eval expressions, Device blocks), live reload without reboot.
+- **Player** on Windows and Android: library, playlists, video & URL player, full transport controls; the developer's configuration and watermark are applied on phones too (7.1 configurations folded down to stereo).
+- **Frequency watermark** (tone or uploaded clip) with detection, verification and audit reports.
+- **Licensing**: one licence = one device, invites, activation server, active-installation overview.
+- **Publishing**: the developer uploads a configuration once and publishes it; every activated device receives its own end-to-end encrypted copy automatically.
+- **Automatic updates** with rollback to the previous build.
+- **Hidden developer panel** (password + recovery key, idle lock), security alerts to the developer, consumer screens that never show processing details.
+
+## How the configuration is protected
+
+| Layer | What it does |
+|---|---|
+| Encrypted at rest, per device | Locked configurations are encrypted with a key of that device (Windows DPAPI / device key on phones); a copied file does not open elsewhere. |
+| End-to-end encrypted delivery | The licence server stores only per-device encrypted copies and cannot read them. |
+| Developer signature (Ed25519) | Builds made with the developer's public key play only configurations signed with the developer's offline key: nobody else can configure Diviora, and any change makes it play normal sound. |
+| Sealed, PC-bound DLL | The developer can generate an engine DLL with the configuration sealed inside, optionally working on one PC only. |
+| No notes leave the panel | Comment lines are removed before a configuration is locked, published or sealed. |
+| Monitoring | Debugger detection, tamper checks and licence misuse are reported to the developer. |
+
+The signing private key, configurations and developer data are never stored in this repository. Details: [Developer Guide](docs/DEVELOPER_GUIDE.md).
+
 ## Status
 
 | Part | State |
@@ -36,7 +59,8 @@ Test builds aren't code-signed. Windows SmartScreen may say "Windows protected y
 | Licence server (one ID = one device, invites, config publishing) | Implemented and tested; deployment by the developer |
 | Sync service (automatic configuration updates) | Implemented; to be verified on hardware |
 | Single Windows installer + signed auto-update | Implemented; first signed release pending the developer's signing key |
-| Android | Music player: library, in-app EQ + watermark, licence + config sync (APK built in CI; to be verified on a phone). Android does not allow processing other apps' audio |
+| Android | Music player with the developer's configuration and watermark, licence + config sync, developer tools (APK built and emulator-tested in CI; verified on a phone). Android does not allow processing other apps' audio |
+| Developer signing + generated DLLs | Implemented and tested in CI (signature, tamper and per-PC checks) |
 
 ## Build
 

@@ -44,7 +44,11 @@ impl<S: Source<Item = f32>> ProcessedSource<S> {
     pub fn new(inner: S, config_text: &str) -> Self {
         let channels = (inner.channels() as usize).clamp(1, diviora_dsp::eqapo::MAX_CHANNELS);
         let sr = inner.sample_rate();
-        let (stages, proc_channels) = if cfg!(target_os = "android") {
+        // Builds with the developer's public key play only configurations the developer signed.
+        let signed_ok = diviora_dsp::signing::allowed(config_text);
+        let (stages, proc_channels) = if !signed_ok {
+            (Vec::new(), channels)
+        } else if cfg!(target_os = "android") {
             // The phone has no Windows device name: use the device block and layout in which the
             // configuration does what it does on the developer's PC (measured once).
             let plan = cached_plan(config_text, sr, channels);
