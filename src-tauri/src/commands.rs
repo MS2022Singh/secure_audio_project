@@ -717,6 +717,43 @@ pub fn player_check() -> (Vec<String>, bool) {
             if *eff < 0.0 { "sound lost".to_string() } else { format!("{:.1}", eff) })).collect();
         out.push(format!("Layouts tried: {}.", tried.join("; ")));
     }
+    // Why lines may not run (no values: only the kind of problem and file names).
+    {
+        let ctx = diviora_dsp::portable::context(&plan, 48000);
+        let cfg = diviora_dsp::parse_with(&text, None, &ctx);
+        let mut missing_inc: Vec<String> = Vec::new();
+        let mut missing_ir: Vec<String> = Vec::new();
+        let mut other: std::collections::BTreeMap<String, usize> = Default::default();
+        for w in &cfg.warnings {
+            let arg = w.text.splitn(2, ':').nth(1).unwrap_or("").trim().trim_matches('"').to_string();
+            if w.reason.starts_with("included file not available") { if !missing_inc.contains(&arg) { missing_inc.push(arg); } }
+            else if w.reason.starts_with("impulse response file not available") { if !missing_ir.contains(&arg) { missing_ir.push(arg); } }
+            else {
+                let kind: String = w.reason.split(|c: char| c == ':' || c == '(' || c == '\'').next().unwrap_or("").trim().chars().take(70).collect();
+                *other.entry(kind).or_default() += 1;
+            }
+        }
+        let lines = text.lines().filter(|l| { let t = l.trim(); !t.is_empty() && !t.starts_with('#') }).count();
+        out.push(format!("Configuration lines: {}; lines with a problem: {}.", lines, cfg.warnings.len()));
+        if !missing_inc.is_empty() {
+            out.push(format!("✖ Include files NOT uploaded (their settings are missing on this phone): {}. Upload the configuration again and select these files together with it.", missing_inc.join(", ")));
+        }
+        if !missing_ir.is_empty() {
+            out.push(format!("✖ Convolution .wav files NOT uploaded: {}. Upload them together with the configuration.", missing_ir.join(", ")));
+        }
+        if !other.is_empty() {
+            out.push(format!("Other lines not applied: {}.", other.iter().map(|(k, n)| format!("{} × {}", n, k)).collect::<Vec<_>>().join("; ")));
+        }
+        // If: conditions on the sample rate: music files are often 44.1 kHz, the test 48 kHz.
+        let at = |sr: u32| {
+            let p = crate::playback::processed::phone_plan(&text, sr, 2);
+            p.stages
+        };
+        let (s441, s48, s96) = (at(44100), plan.stages, at(96000));
+        if s441 != s48 || s96 != s48 {
+            out.push(format!("Stages depend on the music's sample rate: 44.1 kHz {}, 48 kHz {}, 96 kHz {} (If: conditions on sampleRate).", s441, s48, s96));
+        }
+    }
 
     // End to end: 8 s of stereo noise through exactly what the player runs.
     let sr = 48000u32;

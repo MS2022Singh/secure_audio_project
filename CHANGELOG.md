@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased — diagnosis names what is missing on the phone
+
+- Audio Diagnosis lists Include files and Convolution .wav files that were not uploaded with the configuration (their settings are then missing), other lines that are not applied (by kind, no values), and whether the stages depend on the music's sample rate.
+
 ## Unreleased — proofs of existence, wording
 
 - Every build: SHA-256 of the engine DLL, installer and APK (`SHA256SUMS.txt`), stamped in the Bitcoin blockchain with OpenTimestamps (only hashes are sent). Kept permanently, with that build's engine DLL, in the `proofs` release.
