@@ -591,6 +591,12 @@ pub fn player_check() -> (Vec<String>, bool) {
         if plan.device_name.is_empty() { "none (no device-specific conditions needed)".to_string() } else { format!("\"{}\" (named in the configuration)", plan.device_name) }));
     out.push(format!("Layout: {}", if plan.process_channels > 2 {
         "7.1 as on the PC, folded down to stereo (the configuration uses centre / surround / LFE channels)" } else { "stereo" }));
+    if !plan.layouts.is_empty() {
+        let tried: Vec<String> = plan.layouts.iter().map(|(ch, st, eff)| format!("{}: {} stages, change {}",
+            if *ch > 2 { "7.1 folded to stereo" } else { "stereo" }, st,
+            if *eff < 0.0 { "sound lost".to_string() } else { format!("{:.1}", eff) })).collect();
+        out.push(format!("Layouts tried: {}.", tried.join("; ")));
+    }
 
     // End to end: 8 s of stereo noise through exactly what the player runs.
     let sr = 48000u32;
@@ -616,6 +622,9 @@ pub fn player_check() -> (Vec<String>, bool) {
         parts.push(format!("{} level {:+.1} dB, tone varies {:.1} dB", name, level, tone));
     }
     out.push(format!("Test sound through the player: {}.", parts.join("; ")));
+    if parts.iter().all(|p| p.contains("tone varies 0.") ) {
+        out.push("Note: only the loudness changes, not the tone. If the PC shows tone changes for this configuration, send this diagnosis to the developer.".into());
+    }
     let wm = diviora_dsp::eqapo::parse(&text, None).stages.into_iter().find_map(|(_, s)| match s {
         diviora_dsp::eqapo::Stage::Watermark(w) => Some(w), _ => None });
     let mut wm_ok = true;

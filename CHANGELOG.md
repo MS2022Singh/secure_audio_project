@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased — phone plays 7.1 configurations with their tone
+
+- The phone chose the plain-stereo layout for configurations written for 7.1 speakers because their loudness change scored as "the biggest change"; only 9 of the configuration's stages ran and the tone shaping (on centre / surround channels) was dropped. The plan now scores tone and channel mixing, not loudness, and uses the 7.1 layout (folded to stereo) when the configuration runs more of its lines there.
+- Audio Diagnosis lists every layout tried with its stage count, and notes when only the loudness changes.
+
 ## Unreleased — Generate DLL
 
 - Developer panel: **⚙ Generate DLL** downloads a copy of the engine DLL with the current configuration sealed (encrypted, tamper-rejecting) inside it. The engine reads a sealed configuration from its own file and then ignores config.dvr. Covered by a new CI self-test.

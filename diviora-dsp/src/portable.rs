@@ -27,6 +27,8 @@ pub struct PortablePlan {
     pub device_name: String,
     /// Stages the player runs.
     pub stages: usize,
+    /// Best result per layout tried: (channels, stages, measured change) for the diagnosis.
+    pub layouts: Vec<(usize, usize, f64)>,
 }
 
 /// The evaluation context the plan uses (sample rate and channels of the stream).
@@ -133,8 +135,10 @@ fn run(stages: &[Stage], sr: u32, proc_ch: usize, input: &[f32]) -> Vec<f32> {
     out
 }
 
-/// How much the sound changed: mean |gain| over 16 octave-ish bands for L and R, plus the
-/// level difference, plus channel mixing (crossfeed / mono-isation) scaled to dB-like units.
+/// How much the sound changed: the tone (how far the bands differ from the overall level,
+/// in dB), plus channel mixing (crossfeed / mono-isation) scaled to dB-like units. A plain
+/// level change counts only a little: a configuration is chosen for what it does to the
+/// sound, not for being louder.
 fn change(input: &[f32], out: &[f32], sr: u32) -> f64 {
     let skip = (sr as usize / 2) * 2; // settle 0.5 s
     // A layout that loses most of the sound (it went to channels this layout does not have)
@@ -149,7 +153,9 @@ fn change(input: &[f32], out: &[f32], sr: u32) -> f64 {
         let o: Vec<f64> = out.iter().skip(skip + c).step_by(2).map(|v| *v as f64).collect();
         let bands = crate::analysis::band_gains(&i, &o, sr);
         let n = bands.len().max(1) as f64;
-        total += bands.iter().map(|(_, g)| g.abs().min(40.0)).sum::<f64>() / n;
+        let mean = bands.iter().map(|(_, g)| g.clamp(-40.0, 40.0)).sum::<f64>() / n;
+        let tone = bands.iter().map(|(_, g)| (g.clamp(-40.0, 40.0) - mean).abs()).sum::<f64>() / n;
+        total += tone + 0.1 * mean.abs();
     }
     let corr = {
         let a: Vec<f64> = out.iter().skip(skip).step_by(2).map(|v| *v as f64).collect();
@@ -175,17 +181,32 @@ pub fn plan(text: &str, sample_rate: u32, in_channels: usize) -> PortablePlan {
     let names = device_name_candidates(text);
     let target = target_device(text);
     let mut best: Option<PortablePlan> = None;
+    // Stages the stereo layout runs for each (device name, block): a configuration that runs
+    // more of its lines in 7.1 was written for 7.1 speakers.
+    let mut stereo_stages: std::collections::HashMap<(String, Option<usize>), usize> = Default::default();
+    let mut per_layout: Vec<(usize, usize, f64)> = Vec::new();
     for &pc in &layouts {
         for name in &names {
-            let probe = PortablePlan { process_channels: pc, block: None, blocks: 0, effect: 0.0, device_name: name.clone(), stages: 0 };
+            let probe = PortablePlan { process_channels: pc, block: None, blocks: 0, effect: 0.0, device_name: name.clone(), stages: 0, layouts: vec![] };
             let cfg = eqapo::parse_with(text, None, &context(&probe, sr));
             let blocks = selectors(&cfg).len();
             let candidates: Vec<Option<usize>> = if blocks == 0 { vec![None] } else { (1..=blocks).map(Some).collect() };
             for b in candidates {
                 let stages = stages_of(&cfg, b);
                 let effect = if in_ch == 2 { change(&input, &run(&stages, sr, pc, &input), sr) } else { 0.0 };
-                // A wider layout or an assumed device name must clearly do more to be chosen.
-                let margin = if pc == SURROUND && pc != in_ch { 0.5 } else { 0.0 } + if name.is_empty() || Some(name) == target.as_ref() { 0.0 } else { 0.3 };
+                if pc == in_ch { stereo_stages.insert((name.clone(), b), stages.len()); }
+                match per_layout.iter_mut().find(|l| l.0 == pc) {
+                    Some(l) if effect > l.2 => { l.1 = stages.len(); l.2 = effect; }
+                    Some(_) => {}
+                    None => per_layout.push((pc, stages.len(), effect)),
+                }
+                // A wider layout or an assumed device name must clearly do more to be chosen,
+                // unless the configuration runs more of its lines in the wider layout (written
+                // for 7.1) and keeps the sound.
+                let wider_runs_more = pc == SURROUND && effect >= 0.0
+                    && stages.len() > stereo_stages.get(&(name.clone(), b)).copied().unwrap_or(usize::MAX);
+                let layout_margin = if pc == SURROUND && pc != in_ch { if wider_runs_more { -0.5 } else { 0.5 } } else { 0.0 };
+                let margin = layout_margin + if name.is_empty() || Some(name) == target.as_ref() { 0.0 } else { 0.3 };
                 // The developer's own speakers win over guesses when they do anything at all.
                 let is_target = Some(name) == target.as_ref() && effect > 0.0;
                 let better = match &best {
@@ -195,12 +216,14 @@ pub fn plan(text: &str, sample_rate: u32, in_channels: usize) -> PortablePlan {
                     Some(cur) => effect > cur.effect + margin + 1e-9,
                 };
                 if better {
-                    best = Some(PortablePlan { process_channels: pc, block: b, blocks, effect, device_name: name.clone(), stages: stages.len() });
+                    best = Some(PortablePlan { process_channels: pc, block: b, blocks, effect, device_name: name.clone(), stages: stages.len(), layouts: vec![] });
                 }
             }
         }
     }
-    best.unwrap_or(PortablePlan { process_channels: in_ch, block: None, blocks: 0, effect: 0.0, device_name: String::new(), stages: 0 })
+    let mut p = best.unwrap_or(PortablePlan { process_channels: in_ch, block: None, blocks: 0, effect: 0.0, device_name: String::new(), stages: 0, layouts: vec![] });
+    p.layouts = per_layout;
+    p
 }
 
 #[cfg(test)]
@@ -231,6 +254,16 @@ mod tests {
         let p = plan(text, 48000, 2);
         assert_eq!(p.device_name, "Realtek", "{:?}", p);
         assert_eq!(p.stages, 3, "{:?}", p);
+    }
+
+    #[test]
+    fn a_7_1_configuration_is_not_reduced_to_its_level_change() {
+        // Like a configuration written for 7.1 speakers: a loud preamp for every channel, the
+        // tone shaping on the centre and surround channels.
+        let text = "Preamp: 6 dB\nCopy: C=0.5*L+0.5*R RL=L RR=R SL=L SR=R\nChannel: C\nFilter: ON PK Fc 2000 Hz Gain 8 dB Q 1\nChannel: RL RR SL SR\nFilter: ON LS Fc 200 Hz Gain 9 dB\nChannel: all\n";
+        let p = plan(text, 48000, 2);
+        assert_eq!(p.process_channels, SURROUND, "{:?}", p);
+        assert_eq!(p.layouts.len(), 2);
     }
 
     #[test]
