@@ -1,8 +1,8 @@
 # Diviora Psychoacoustics
 
-A music player and **system-wide audio engine for Windows**. The developer's Equalizer
-APO–style configuration and frequency watermark apply to all audio on the PC (the player,
-browsers, Spotify, games), the way Equalizer APO 1.4.2 works, from a single installer that
+A music player and **system-wide audio engine for Windows**. The developer's parametric-EQ
+configuration and frequency watermark apply to all audio on the PC (the player, browsers,
+streaming apps, games) through Windows' own audio-effect interface, from a single installer that
 needs no virtual cable and no Secure Boot changes. Configurations stay encrypted and
 locked on users' PCs. The developer publishes updates once, and every activated device
 applies them automatically. The app also updates itself.
@@ -27,7 +27,7 @@ Test builds aren't code-signed. Windows SmartScreen may say "Windows protected y
 
 ## Features
 
-- **System-wide sound on Windows**: a native audio processing object (APO) inside Windows audio, compatible with Equalizer APO 1.4.2 configurations (filters, GraphicEQ, convolution, Copy/Channel routing, If/Eval expressions, Device blocks), live reload without reboot.
+- **System-wide sound on Windows**: a native audio processing object (APO) inside Windows audio, reading standard text configuration files (filters, GraphicEQ, convolution, Copy/Channel routing, If/Eval expressions, Device blocks), live reload without reboot.
 - **Player** on Windows and Android: library, playlists, video & URL player, full transport controls; the developer's configuration and watermark are applied on phones too (7.1 configurations folded down to stereo).
 - **Frequency watermark** (tone or uploaded clip) with detection, verification and audit reports.
 - **Licensing**: one licence = one device, invites, activation server, active-installation overview.

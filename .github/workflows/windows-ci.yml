@@ -294,6 +294,30 @@ jobs:
             }}, indent=2))' > out/latest.json
           cat out/latest.json
 
+      # Proof of existence: SHA-256 of every file, stamped in the Bitcoin blockchain through
+      # OpenTimestamps (only hashes are sent). Kept permanently in the "proofs" release
+      # (never replaced), with the engine DLL it proves. Never fails the build.
+      - name: SHA-256 and OpenTimestamps proof (engine DLL and all downloads)
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          V="0.3.${{ github.run_number }}"
+          mkdir proof
+          cp out/DivioraAPO.dll "proof/DivioraAPO-$V.dll"
+          (cd out && sha256sum DivioraAPO.dll Diviora-Setup-windows-x64.exe Diviora-android-test.apk) > "proof/SHA256SUMS-$V.txt"
+          echo "Diviora $V, commit ${GITHUB_SHA}, built $(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "proof/SHA256SUMS-$V.txt"
+          cat "proof/SHA256SUMS-$V.txt"
+          cp "proof/SHA256SUMS-$V.txt" out/SHA256SUMS.txt
+          pip install -q opentimestamps-client
+          (cd proof && ots stamp "DivioraAPO-$V.dll" "SHA256SUMS-$V.txt") || echo "::warning::OpenTimestamps calendars did not answer"
+          cp proof/*.ots out/ 2>/dev/null || true
+          gh release view proofs --repo "$REPO" >/dev/null 2>&1 || \
+            gh release create proofs --repo "$REPO" --target "${{ github.sha }}" --title "Proofs of existence (SHA-256 + OpenTimestamps)" \
+              --notes "Every build's engine DLL, the SHA-256 of all its downloads, and OpenTimestamps proofs anchored in Bitcoin. Verify: pip install opentimestamps-client; ots upgrade FILE.ots (once, after a few hours); ots verify FILE.ots. Never deleted by the build."
+          gh release upload proofs proof/* --repo "$REPO" --clobber
+
       - name: Replace the test-build release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

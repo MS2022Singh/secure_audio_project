@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased — proofs of existence, wording
+
+- Every build: SHA-256 of the engine DLL, installer and APK (`SHA256SUMS.txt`), stamped in the Bitcoin blockchain with OpenTimestamps (only hashes are sent). Kept permanently, with that build's engine DLL, in the `proofs` release.
+- Public descriptions no longer name another product; they describe the standard configuration text format and Windows' own audio-effect interface.
+
 ## Unreleased — developer signing, PC-bound DLLs
 
 - Developer signing key (Ed25519): create once, passphrase-protected backup, import on other developer devices. Configurations are signed when locked, published or sealed. Builds with the repository variable `DIVIORA_SIGNING_PUBKEY` play only signed configurations (Windows engine and phone player); CI verifies an unsigned configuration is refused.

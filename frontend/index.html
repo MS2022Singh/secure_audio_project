@@ -655,12 +655,12 @@
     <div class="modal-overlay" id="modalExplainOverlay">
         <div class="modal-card" style="width: min(1100px, calc(100vw - 32px)); max-height: 88vh; overflow-y: auto; box-sizing: border-box;">
             <div style="display:flex; align-items:center; gap: 12px; flex-wrap: wrap; margin-bottom: 6px;">
-                <h3 id="lblReportTitle" style="margin:0; flex:1;">🧭 How Equalizer APO 1.4 processes this configuration</h3>
+                <h3 id="lblReportTitle" style="margin:0; flex:1;">🧭 How this configuration is processed</h3>
                 <button class="btn-dark" id="btnCopyExplain">📋 Copy text</button>
                 <button class="btn-dark" id="btnSaveExplain">Save report (HTML)</button>
                 <button class="btn-dark" id="btnCloseExplain">Close</button>
             </div>
-            <p style="font-size: 12px; color: var(--text-muted); margin: 0 0 12px 0;">Same rules as Equalizer APO's own source code. Only command types and channel names are shown: no frequencies, gains, Q, factors or delays.</p>
+            <p style="font-size: 12px; color: var(--text-muted); margin: 0 0 12px 0;">Only command types and channel names are shown: no frequencies, gains, Q, factors or delays.</p>
             <div id="boxExplain"></div>
         </div>
     </div>
@@ -2034,7 +2034,7 @@
             return h;
         }
         let lastExplainHtml = "";
-        let lastReportTitle = "How Equalizer APO 1.4 processes this configuration";
+        let lastReportTitle = "How this configuration is processed";
         function openReportModal() {
             document.getElementById('lblReportTitle').innerText = lastReportTitle;
             document.getElementById('modalExplainOverlay').style.display = 'flex';
@@ -2072,7 +2072,7 @@
             try {
                 const x = await invokeCmd('explain_apo_profile');
                 lastExplainHtml = explainHtml(x);
-                lastReportTitle = "How Equalizer APO 1.4 processes this configuration";
+                lastReportTitle = "How this configuration is processed";
                 document.getElementById('boxExplain').innerHTML = lastExplainHtml;
                 openReportModal();
             } catch (err) { alert("Cannot explain: " + err); }

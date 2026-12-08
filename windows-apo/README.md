@@ -1,6 +1,6 @@
 # Diviora native APO
 
-System-wide processing works the way Equalizer APO 1.4.2 does: Windows loads `DivioraAPO.dll` into `audiodg.exe` on the real speakers. There is no VB-Cable, service, shared memory or extra install.
+System-wide processing uses Windows' documented audio processing object (APO) interface: Windows loads `DivioraAPO.dll` into `audiodg.exe` on the real speakers. There is no VB-Cable, service, shared memory or extra install.
 
 ```
 Diviora app (Administrator)            audiodg.exe (Windows audio)
