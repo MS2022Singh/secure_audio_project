@@ -49,7 +49,7 @@ struct Built {
 }
 
 /// Empty text = pass-through.
-fn build(config_text: &str, sr: u32, channels: usize) -> Built {
+fn build(config_text: &str, sr: u32, channels: usize, device: &str) -> Built {
     // Builds with the developer's public key play only configurations the developer signed.
     let signed_ok = !config_text.trim().is_empty() && diviora_dsp::signing::allowed(config_text);
     let (stages, proc_channels) = if !signed_ok {
@@ -65,7 +65,7 @@ fn build(config_text: &str, sr: u32, channels: usize) -> Built {
         // blocks for the speakers the app plays to (plus everything not device-specific).
         let ctx = diviora_dsp::Context { sample_rate: sr, channels, ..Default::default() };
         let cfg = diviora_dsp::parse_with(config_text, None, &ctx);
-        (cfg.stages_for_device(&crate::playback::manager::default_output_name()), channels)
+        (cfg.stages_for_device(device), channels)
     };
     let fold = proc_channels > channels;
     let (main, post): (Vec<_>, Vec<_>) = if fold {
@@ -108,7 +108,7 @@ impl Drop for Live {
 impl<S: Source<Item = f32>> ProcessedSource<S> {
     pub fn new(inner: S, config_text: &str) -> Self {
         let channels = (inner.channels() as usize).clamp(1, diviora_dsp::eqapo::MAX_CHANNELS);
-        let b = build(config_text, inner.sample_rate(), channels);
+        let b = build(config_text, inner.sample_rate(), channels, &crate::playback::manager::default_output_name());
         ProcessedSource {
             inner, engine: b.engine, post: b.post, channels, proc_channels: b.proc_channels,
             work: [0.0; diviora_dsp::eqapo::MAX_CHANNELS],
@@ -120,7 +120,15 @@ impl<S: Source<Item = f32>> ProcessedSource<S> {
     /// background thread rebuilds the engine when they change (about twice a second) and the
     /// audio thread switches to it between frames.
     pub fn live(inner: S, initial: Option<String>) -> Self {
-        let mut me = Self::new(inner, initial.as_deref().unwrap_or(""));
+        // The speakers are looked up once here (on the playback thread), not in the watcher.
+        let device = crate::playback::manager::default_output_name();
+        let channels = (inner.channels() as usize).clamp(1, diviora_dsp::eqapo::MAX_CHANNELS);
+        let b = build(initial.as_deref().unwrap_or(""), inner.sample_rate(), channels, &device);
+        let mut me = ProcessedSource {
+            inner, engine: b.engine, post: b.post, channels, proc_channels: b.proc_channels,
+            work: [0.0; diviora_dsp::eqapo::MAX_CHANNELS],
+            frame: [0.0; diviora_dsp::eqapo::MAX_CHANNELS], pos: 0, len: 0, live: None,
+        };
         let Some(provider) = LIVE_PROVIDER.get().copied() else { return me };
         let slot = std::sync::Arc::new(std::sync::Mutex::new(None));
         let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -135,7 +143,7 @@ impl<S: Source<Item = f32>> ProcessedSource<S> {
                 let h = text_hash(&now);
                 if h != last {
                     last = h;
-                    let b = build(now.as_deref().unwrap_or(""), sr, channels);
+                    let b = build(now.as_deref().unwrap_or(""), sr, channels, &device);
                     *slot2.lock().unwrap() = Some(b);
                 }
             }
@@ -226,6 +234,8 @@ mod tests {
         std::thread::sleep(Duration::from_millis(1200));
         let _ = peak(&mut src, 4000);
         let back = peak(&mut src, 8000);
+        drop(src); // stops the watcher thread
+        std::thread::sleep(Duration::from_millis(700));
         assert!((back - before).abs() < 0.01, "before {} back {}", before, back);
     }
 }
