@@ -735,6 +735,26 @@ pub fn player_check() -> (Vec<String>, bool) {
         }
         let lines = text.lines().filter(|l| { let t = l.trim(); !t.is_empty() && !t.starts_with('#') }).count();
         out.push(format!("Configuration lines: {}; lines with a problem: {}.", lines, cfg.warnings.len()));
+        // What the stages are (kinds and channels only, never values).
+        {
+            use diviora_dsp::eqapo::{ChannelSel, Stage};
+            let names = ["L", "R", "C", "SUB", "RL", "RR", "SL", "SR"];
+            let ch = |c: &ChannelSel| match c { ChannelSel::All => "all".to_string(),
+                ChannelSel::List(v) => v.iter().map(|i| names.get(*i).map(|s| s.to_string()).unwrap_or(format!("{}", i + 1))).collect::<Vec<_>>().join(" ") };
+            let stages = diviora_dsp::portable::stages_of(&cfg, plan.block);
+            let kinds: Vec<String> = stages.iter().map(|st| match st {
+                Stage::Gain { channels, .. } => format!("Preamp[{}]", ch(channels)),
+                Stage::Biquad { channels, .. } => format!("Filter[{}]", ch(channels)),
+                Stage::Delay { channels, .. } => format!("Delay[{}]", ch(channels)),
+                Stage::Mix { routes } => format!("Copy[{}]", routes.iter().map(|(d, src)| format!("{}←{}", names.get(*d).unwrap_or(&"?"),
+                    src.iter().map(|(s, _)| names.get(*s).unwrap_or(&"?").to_string()).collect::<Vec<_>>().join("+"))).collect::<Vec<_>>().join(" ")),
+                Stage::Watermark(_) => "Watermark".into(),
+                Stage::Iir { channels, .. } => format!("IIR[{}]", ch(channels)),
+                Stage::GraphicEq { channels, .. } => format!("GraphicEQ[{}]", ch(channels)),
+                Stage::Convolution { channels, .. } => format!("Convolution[{}]", ch(channels)),
+            }).collect();
+            out.push(format!("Stages (kind[channels], no values): {}.", kinds.join(" → ")));
+        }
         if !missing_inc.is_empty() {
             out.push(format!("✖ Include files NOT uploaded (their settings are missing on this phone): {}. Upload the configuration again and select these files together with it.", missing_inc.join(", ")));
         }
@@ -779,8 +799,25 @@ pub fn player_check() -> (Vec<String>, bool) {
         parts.push(format!("{} level {:+.1} dB, tone varies {:.1} dB", name, level, tone));
     }
     out.push(format!("Test sound through the player: {}.", parts.join("; ")));
-    if parts.iter().all(|p| p.contains("tone varies 0.") ) {
-        out.push("Note: only the loudness changes, not the tone. If the PC shows tone changes for this configuration, send this diagnosis to the developer.".into());
+    // Music is mostly the same in both channels (voice, bass in the centre); delays and
+    // channel mixing change such sound much more than the independent noise above.
+    {
+        let mut seed2: u64 = 0x1234_5678_9ABC_DEF1;
+        let mut rnd2 = || { seed2 ^= seed2 << 13; seed2 ^= seed2 >> 7; seed2 ^= seed2 << 17; ((seed2 >> 11) as f64 / (1u64 << 53) as f64) * 2.0 - 1.0 };
+        let mono: Vec<f32> = (0..sr as usize * 8).flat_map(|_| { let v = (rnd2() * 0.1) as f32; [v, v] }).collect();
+        let src = rodio::buffer::SamplesBuffer::new(2, sr, mono.clone());
+        let p2 = crate::playback::processed::ProcessedSource::new(src, &text);
+        let _ = p2.channels();
+        let o2: Vec<f32> = p2.collect();
+        let mut parts2 = Vec::new();
+        for (c, name) in ["L", "R"].iter().enumerate() {
+            let (i, o) = (chan(&mono, c), chan(&o2, c));
+            let level = 20.0 * (rms(&o).max(1e-12) / rms(&i).max(1e-12)).log10();
+            let g = diviora_dsp::analysis::band_gains(&i, &o, sr);
+            let (mn, mx) = g.iter().fold((f64::MAX, f64::MIN), |(a, b), (_, x)| (a.min(*x), b.max(*x)));
+            parts2.push(format!("{} level {:+.1} dB, tone varies {:.1} dB", name, level, if mx > mn { mx - mn } else { 0.0 }));
+        }
+        out.push(format!("Centre sound (same in both channels, like voice): {}.", parts2.join("; ")));
     }
     let wm = diviora_dsp::eqapo::parse(&text, None).stages.into_iter().find_map(|(_, s)| match s {
         diviora_dsp::eqapo::Stage::Watermark(w) => Some(w), _ => None });
