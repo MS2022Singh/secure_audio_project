@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased — approved developer devices, free converter settings
+
+- Approved developer devices: the developer sets how many devices may open the developer panel and lists them (by Device ID, shown on each device's login screen). The list is signed with the developer signing key, so it cannot be edited to add a device. Other devices are refused before the password is checked, and the developer gets an alert. New devices get the list as a "device pass" file (login screen → Import device pass); the list built into the app (src-tauri/developer_devices.txt) switches the limit on and, when a newer list is built in, removes devices everywhere. The list holds only one-way codes of Device IDs and labels.
+- Converter: bit rate / bit depth and sample rate are typed freely. WAV: any sample rate, 8 / 16 / 24 / 32-bit or 32 / 64-bit float. MP3: the format has fixed rates and bit rates, so the nearest is used and the result says so.
+
 ## Unreleased — YouTube through Diviora on phones, converter queue and quality
 
 - Phone player: YouTube links play through the Diviora player (configuration + watermark). The app reads the video's streams from YouTube's own player service (own code, no GPL), loads the sound (AAC) and plays the picture muted in step with it. If YouTube refuses, the link falls back to YouTube's embedded player (sound not processed) and says so. Only inside Diviora: not device-wide.

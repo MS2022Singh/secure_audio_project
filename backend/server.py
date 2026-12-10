@@ -153,6 +153,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
     SECURITY_KINDS = {
         "dev_password_lockout", "debugger_detected", "locked_config_tampered", "developer_files_tampered",
         "licence_other_device", "admin_token_rejected", "invite_reused", "unknown_licence",
+        "unapproved_dev_device",
     }
 
     def device_tag(device_id: str) -> str:

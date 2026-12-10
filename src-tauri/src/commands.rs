@@ -1570,8 +1570,104 @@ pub fn reset_client_token() -> Result<String, String> {
     })
 }
 
+/// Does this device hold the developer signing key the build trusts?
+fn holds_build_signing_key() -> bool {
+    match (signing_key(), diviora_dsp::signing::built_in_key()) {
+        (Some(k), Some(b)) => diviora_dsp::signing::public_key_of(&k) == b,
+        _ => false,
+    }
+}
+
+/// Login screen: this device's ID and whether it is an approved developer device.
+#[tauri::command]
+pub fn developer_device_info() -> serde_json::Value {
+    use crate::security::devices;
+    serde_json::json!({
+        "device_id": SecurityManager::generate_hwid(),
+        "enforced": devices::enforced(),
+        "approved": devices::this_device_approved(holds_build_signing_key()),
+    })
+}
+
+/// Login screen: import a developer device list (signed by the developer; checked here).
+#[tauri::command]
+pub fn import_developer_devices(text: String) -> Result<String, String> {
+    use crate::security::devices;
+    let l = devices::import(&text)?;
+    let here = devices::tag_of(&SecurityManager::generate_hwid());
+    Ok(if l.devices.iter().any(|d| d.tag == here) {
+        format!("Device list imported ({} of {} devices). This device is approved: log in with your developer password.", l.devices.len(), l.limit)
+    } else {
+        format!("Device list imported ({} of {} devices), but THIS device is not on it. Add its Device ID on an approved device.", l.devices.len(), l.limit)
+    })
+}
+
+/// Developer only: the approved developer devices.
+#[tauri::command]
+pub fn developer_devices_state() -> Result<serde_json::Value, String> {
+    require_developer()?;
+    use crate::security::devices;
+    let here = devices::tag_of(&SecurityManager::generate_hwid());
+    let cur = devices::current();
+    Ok(serde_json::json!({
+        "enforced": devices::enforced(),
+        "build_has_key": diviora_dsp::signing::built_in_key().is_some(),
+        "has_key": signing_key().is_some(),
+        "holds_build_key": holds_build_signing_key(),
+        "this_device_id": SecurityManager::generate_hwid(),
+        "this_tag": here,
+        "limit": cur.as_ref().map(|l| l.limit),
+        "revision": cur.as_ref().map(|l| l.revision),
+        "devices": cur.map(|l| l.devices).unwrap_or_default(),
+    }))
+}
+
+#[derive(serde::Deserialize)]
+pub struct DeviceInput { id: String, label: String }
+
+/// Developer only (device with the signing key): sign a new list of approved developer
+/// devices, keep it here and save it as a file for the other devices and the next build.
+#[tauri::command]
+pub fn save_developer_devices(limit: u32, devices: Vec<DeviceInput>) -> Result<String, String> {
+    require_developer()?;
+    use crate::security::devices as dv;
+    let sk = signing_key().ok_or("Signing the list needs your developer signing key on this device (Security → Developer Signing Key).")?;
+    if let Some(b) = diviora_dsp::signing::built_in_key() {
+        if diviora_dsp::signing::public_key_of(&sk) != b {
+            return Err("This app version trusts a different signing key: import the right key backup first.".into());
+        }
+    }
+    if limit == 0 || limit > 1000 { return Err("Number of devices: 1 to 1000.".into()); }
+    let mut entries: Vec<dv::DeviceEntry> = Vec::new();
+    for d in &devices {
+        let e = dv::entry_from(&d.id, &d.label).ok_or_else(|| format!("Not a Device ID: {}", d.id.trim()))?;
+        if !entries.iter().any(|x| x.tag == e.tag) { entries.push(e); }
+    }
+    if entries.is_empty() { return Err("Add at least one device.".into()); }
+    if entries.len() as u32 > limit {
+        return Err(format!("{} devices are listed but the number of devices allowed is {}.", entries.len(), limit));
+    }
+    let revision = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+        .max(dv::current().map(|c| c.revision + 1).unwrap_or(0));
+    let list = dv::DeviceList { limit, revision, devices: entries };
+    let text = diviora_dsp::signing::sign(&dv::to_text(&list), &sk);
+    dv::store(&text)?;
+    let path = save_binary_export("developer_devices.txt", text.as_bytes())?;
+    let here = dv::tag_of(&SecurityManager::generate_hwid());
+    let note = if list.devices.iter().any(|d| d.tag == here) { "" } else { "\nThis device is not on the list (it stays allowed because it holds the signing key)." };
+    Ok(format!("Approved developer devices: {} of {} (revision {}).\nSaved: {}\n\nNext:\n1. On each other approved device: login screen → \"Import device pass\" → choose this file.\n2. To switch the limit on in the app (and to remove devices on every device), put this file in the project as src-tauri/developer_devices.txt (or send it to me): the next build enforces it. It holds only one-way codes of the Device IDs and your labels, no passwords.{}",
+        list.devices.len(), list.limit, list.revision, path.display(), note))
+}
+
 #[tauri::command]
 pub fn verify_master_password(password: String) -> Result<bool, String> {
+    // Approved developer devices only: an unapproved device is refused before the password
+    // is checked (so it cannot even be used to guess the password).
+    if !crate::security::devices::this_device_approved(holds_build_signing_key()) {
+        crate::security::alerts::report("unapproved_dev_device", "Developer login tried on a device that is not on the approved list.");
+        return Err(format!("This device is not an approved developer device.\nDevice ID: {}\nOn an approved device: Developer panel → Security → Approved developer devices → add this ID and save; then import the device pass here.",
+            SecurityManager::generate_hwid()));
+    }
     // Ignore spaces/new lines picked up when the password is copied and pasted.
     let ok = SecurityManager::verify_master_pass(password.trim())?;
     if ok {
@@ -1832,7 +1928,7 @@ fn save_export(file_name: &str, bytes: &[u8]) -> Result<PathBuf, String> {
 #[tauri::command]
 pub async fn export_processed_media(name: String, data_b64: Option<String>, url: Option<String>, want_audio: Option<bool>,
                                     format: Option<String>, recorded: Option<bool>, recording_path: Option<String>,
-                                    bitrate: Option<u32>, bits: Option<u16>, sample_rate: Option<u32>) -> Result<serde_json::Value, String> {
+                                    bitrate: Option<u32>, bits: Option<String>, sample_rate: Option<u32>) -> Result<serde_json::Value, String> {
     require_developer()?;
     tauri::async_runtime::spawn_blocking(move || {
         let (bytes, label) = match (data_b64, url) {
@@ -1870,8 +1966,11 @@ pub async fn export_processed_media(name: String, data_b64: Option<String>, url:
         // Output sample rate chosen by the developer (MP3 at most 48 kHz); the configuration
         // is applied at the output rate.
         let mut rate_note = String::new();
-        let mut sr = match sample_rate { Some(r) if (8000..=384_000).contains(&r) => r, _ => src_sr };
-        if mp3 && sr > 48_000 { sr = 48_000; rate_note = " (MP3 allows at most 48 kHz)".into(); }
+        let mut sr = match sample_rate { Some(r) if r > 0 => r.clamp(1000, 768_000), _ => src_sr };
+        if mp3 {
+            let m = mp3_rate(sr);
+            if m != sr { rate_note = format!(" (MP3 has fixed rates: {} Hz asked, nearest used)", sr); sr = m; }
+        }
         let original = resample_interleaved(original, ch as usize, src_sr, sr);
         // A screen recording on a PC whose Windows audio runs the Diviora engine already has
         // the configuration and watermark in its sound: it is not processed a second time.
@@ -1880,8 +1979,9 @@ pub async fn export_processed_media(name: String, data_b64: Option<String>, url:
         // Boosts are kept: a look-ahead peak limiter turns only the peaks down (no cut-off).
         let mut samples = original;
         let stages = diviora_dsp::analysis::process_file_samples_limited(&payload, &mut samples, sr, ch as usize);
-        let kbps = mp3_kbps(bitrate);
-        let wav_bits = match bits { Some(16) => 16, Some(24) => 24, _ => 32 };
+        let kbps = mp3_kbps(bitrate, sr);
+        let kbps_note = match bitrate { Some(b) if mp3 && b > 0 && b != kbps => format!(" ({} kbps asked; MP3 has fixed bit rates, nearest used)", b), _ => String::new() };
+        let depth = WavDepth::parse(bits.as_deref());
         let mut wm_note = String::new();
         let out = if mp3 {
             let bytes = mp3_bytes_at(&samples, sr, ch, kbps)?;
@@ -1904,7 +2004,7 @@ pub async fn export_processed_media(name: String, data_b64: Option<String>, url:
                 wm_note = if d.found { format!(", watermark verified in the file (score {:.2})", d.score) }
                           else { format!(", ✖ watermark not detected in the file (score {:.2}; the clip may be too short or too quiet)", d.score) };
             }
-            let wav = match wav_bits { 16 => wav_i16(&samples, sr, ch), 24 => wav_i24(&samples, sr, ch), _ => diviora_dsp::analysis::wav_f32(&samples, sr, ch) };
+            let wav = wav_with_depth(&samples, sr, ch, depth);
             save_export(&format!("{}_DIVIORA_PROCESSED.wav", safe_stem(&label)), &wav)?
         };
         let audio = if want_audio.unwrap_or(false) { Some(diviora_client::seal::b64(&wav_i16(&samples, sr, ch))) } else { None };
@@ -1915,7 +2015,7 @@ pub async fn export_processed_media(name: String, data_b64: Option<String>, url:
                 if payload.contains("DivioraWatermark:") { ", watermark embedded" } else { "" }, wm_note,
                 if stages > 0 { ", peak-limited (boost kept)" } else { "" },
                 samples.len() as f64 / (sr as f64 * ch as f64), sr, rate_note, ch,
-                if mp3 { format!("MP3 {} kbps", kbps) } else if wav_bits == 32 { "WAV 32-bit float".to_string() } else { format!("WAV {}-bit", wav_bits) }),
+                if mp3 { format!("MP3 {} kbps{}", kbps, kbps_note) } else { format!("WAV {}", depth.name()) }),
             "audio_wav_b64": audio,
             "stem": safe_stem(&label),
         }))
@@ -1956,9 +2056,61 @@ pub fn recording_append(stem: String, ext: String, data_b64: String, first: bool
     Ok(path.display().to_string())
 }
 
-/// MP3 bit rates the developer can choose (kbps); anything else becomes 320.
-fn mp3_kbps(k: Option<u32>) -> u32 {
-    match k { Some(v) if [96, 128, 160, 192, 224, 256, 320].contains(&v) => v, _ => 320 }
+/// The MP3 format's sample rates: the nearest one to `sr`.
+fn mp3_rate(sr: u32) -> u32 {
+    *[8000u32, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000].iter().min_by_key(|r| r.abs_diff(sr)).unwrap()
+}
+
+/// The MP3 format's bit rates at sample rate `sr`: the nearest one to the requested
+/// value (default: the highest).
+fn mp3_kbps(k: Option<u32>, sr: u32) -> u32 {
+    let table: &[u32] = if sr >= 32000 { &[32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320] }
+                        else { &[8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160] };
+    match k { Some(v) if v > 0 => *table.iter().min_by_key(|b| b.abs_diff(v)).unwrap(), _ => *table.last().unwrap() }
+}
+
+/// WAV sample format: integer 8 / 16 / 24 / 32 bits or float 32 / 64 bits.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum WavDepth { Int(u16), Float(u16) }
+
+impl WavDepth {
+    /// "16", "24", "32", "8", "32f" / "32 float", "64f"; other numbers: the next larger
+    /// standard size (e.g. 20 → 24-bit). Default 32-bit float.
+    fn parse(s: Option<&str>) -> WavDepth {
+        let s = s.unwrap_or("").trim().to_lowercase();
+        let float = s.contains('f');
+        let n: u32 = s.chars().take_while(|c| c.is_ascii_digit()).collect::<String>().parse().unwrap_or(0);
+        if n == 0 { return WavDepth::Float(32); }
+        if float || n > 32 { return WavDepth::Float(if n > 32 { 64 } else { 32 }); }
+        WavDepth::Int(match n { 1..=8 => 8, 9..=16 => 16, 17..=24 => 24, _ => 32 })
+    }
+    fn name(&self) -> String {
+        match self { WavDepth::Int(b) => format!("{}-bit", b), WavDepth::Float(b) => format!("{}-bit float", b) }
+    }
+}
+
+fn wav_with_depth(samples: &[f32], sr: u32, ch: u16, d: WavDepth) -> Vec<u8> {
+    let (fmt, bits): (u16, u16) = match d { WavDepth::Int(b) => (1, b), WavDepth::Float(b) => (3, b) };
+    let bps = (bits / 8) as u32;
+    let data = samples.len() as u32 * bps;
+    let mut v = Vec::with_capacity(44 + data as usize);
+    v.extend_from_slice(b"RIFF"); v.extend_from_slice(&(36 + data).to_le_bytes()); v.extend_from_slice(b"WAVEfmt ");
+    v.extend_from_slice(&16u32.to_le_bytes()); v.extend_from_slice(&fmt.to_le_bytes()); v.extend_from_slice(&ch.to_le_bytes());
+    v.extend_from_slice(&sr.to_le_bytes()); v.extend_from_slice(&(sr * ch as u32 * bps).to_le_bytes());
+    v.extend_from_slice(&(ch * bps as u16).to_le_bytes()); v.extend_from_slice(&bits.to_le_bytes());
+    v.extend_from_slice(b"data"); v.extend_from_slice(&data.to_le_bytes());
+    for &s in samples {
+        let c = s.clamp(-1.0, 1.0) as f64;
+        match d {
+            WavDepth::Int(8) => v.push(((c * 127.0).round() + 128.0) as u8),
+            WavDepth::Int(16) => v.extend_from_slice(&((c * 32767.0).round() as i16).to_le_bytes()),
+            WavDepth::Int(24) => v.extend_from_slice(&((c * 8_388_607.0).round() as i32).to_le_bytes()[..3]),
+            WavDepth::Int(_) => v.extend_from_slice(&((c * 2_147_483_647.0).round() as i32).to_le_bytes()),
+            WavDepth::Float(64) => v.extend_from_slice(&(s as f64).to_le_bytes()),
+            WavDepth::Float(_) => v.extend_from_slice(&s.to_le_bytes()),
+        }
+    }
+    v
 }
 
 /// Interleaved audio at another sample rate (windowed-sinc, per channel).
@@ -1975,21 +2127,6 @@ fn resample_interleaved(x: Vec<f32>, ch: usize, from: u32, to: u32) -> Vec<f32> 
     out
 }
 
-/// 24-bit PCM WAV.
-fn wav_i24(samples: &[f32], sr: u32, ch: u16) -> Vec<u8> {
-    let data = samples.len() as u32 * 3;
-    let mut v = Vec::with_capacity(44 + data as usize);
-    v.extend_from_slice(b"RIFF"); v.extend_from_slice(&(36 + data).to_le_bytes()); v.extend_from_slice(b"WAVEfmt ");
-    v.extend_from_slice(&16u32.to_le_bytes()); v.extend_from_slice(&1u16.to_le_bytes()); v.extend_from_slice(&ch.to_le_bytes());
-    v.extend_from_slice(&sr.to_le_bytes()); v.extend_from_slice(&(sr * ch as u32 * 3).to_le_bytes());
-    v.extend_from_slice(&(ch * 3).to_le_bytes()); v.extend_from_slice(&24u16.to_le_bytes());
-    v.extend_from_slice(b"data"); v.extend_from_slice(&data.to_le_bytes());
-    for s in samples {
-        let i = (s.clamp(-1.0, 1.0) * 8_388_607.0).round() as i32;
-        v.extend_from_slice(&i.to_le_bytes()[..3]);
-    }
-    v
-}
 
 /// MP3, 320 kbps (more than two channels are mixed down to stereo).
 fn mp3_bytes(samples: &[f32], sr: u32, ch: u16) -> Result<Vec<u8>, String> {
@@ -2807,11 +2944,19 @@ mod media_decode_tests {
         let y = super::resample_interleaved(x.clone(), 2, sr, 48_000);
         assert!((y.len() as i64 - 96_000).abs() <= 4, "{}", y.len());
         assert!(y.chunks(2).skip(100).take(1000).all(|f| (f[0] + f[1]).abs() < 1e-3), "channels stay apart");
-        let w = super::wav_i24(&x, sr, 2);
-        assert_eq!(w.len(), 44 + x.len() * 3);
-        assert_eq!(u16::from_le_bytes([w[34], w[35]]), 24);
-        assert_eq!(super::mp3_kbps(Some(192)), 192);
-        assert_eq!(super::mp3_kbps(Some(999)), 320);
+        use super::WavDepth;
+        for (txt, d, bytes) in [("24", WavDepth::Int(24), 3), ("20", WavDepth::Int(24), 3), ("16", WavDepth::Int(16), 2), ("8", WavDepth::Int(8), 1),
+                                ("32", WavDepth::Int(32), 4), ("32f", WavDepth::Float(32), 4), ("64", WavDepth::Float(64), 8), ("", WavDepth::Float(32), 4)] {
+            assert_eq!(WavDepth::parse(Some(txt)), d, "{}", txt);
+            let w = super::wav_with_depth(&x, sr, 2, d);
+            assert_eq!(w.len(), 44 + x.len() * bytes, "{}", txt);
+        }
+        assert_eq!(super::mp3_kbps(Some(192), 44100), 192);
+        assert_eq!(super::mp3_kbps(Some(999), 44100), 320);
+        assert_eq!(super::mp3_kbps(Some(200), 48000), 192);
+        assert_eq!(super::mp3_kbps(None, 22050), 160);
+        assert_eq!(super::mp3_rate(96000), 48000);
+        assert_eq!(super::mp3_rate(44000), 44100);
         let m = super::mp3_bytes_at(&x, sr, 2, 128).unwrap();
         let h = super::mp3_bytes_at(&x, sr, 2, 320).unwrap();
         assert!(m.len() * 2 < h.len(), "{} vs {}", m.len(), h.len());

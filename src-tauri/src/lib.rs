@@ -142,7 +142,7 @@ pub fn run() {
             commands::trigger_hardware_audio_playback,
             commands::detect_audio_hardware_devices,
             commands::reset_client_token,
-            commands::verify_master_password,
+            commands::verify_master_password, commands::developer_device_info, commands::import_developer_devices, commands::developer_devices_state, commands::save_developer_devices,
             commands::security_alerts,
             commands::users_overview,
             commands::export_processed_media,

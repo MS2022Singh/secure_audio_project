@@ -272,7 +272,7 @@ Developer panel → section 01 → **Converter**. Add files and/or paste direct 
 
 Formats: MP3 (320 kbps, the watermark is verified in the file), WAV, MP4 + MP3, WebM + WAV. MP4 needs a WebView that can record MP4 (current Edge WebView2 on Windows, recent Android System WebView); otherwise the video is saved as WebM and the result says so.
 
-**Queue and quality.** *Add files* and *Add folder* add to the queue (a folder adds every audio / video file in it); links can be direct media links or YouTube links (YouTube gives the processed sound as MP3 / WAV; for its picture use the Screen recorder). *Clear queue* empties it. Next to the output type choose the MP3 bit rate (96–320 kbps) or the WAV bit depth (16-bit, 24-bit, 32-bit float), and the sample rate (as the source, 44.1, 48, 88.2, 96 or 192 kHz; MP3 at most 48 kHz). The configuration is applied at the chosen rate.
+**Queue and quality.** *Add files* and *Add folder* add to the queue (a folder adds every audio / video file in it); links can be direct media links or YouTube links (YouTube gives the processed sound as MP3 / WAV; for its picture use the Screen recorder). *Clear queue* empties it. Next to the output type type any bit rate (MP3, kbps) or bit depth (WAV: 8, 16, 24, 32, or 32f / 64f for float) and any sample rate in Hz (empty = as the source). MP3 has fixed sample rates (up to 48 kHz) and bit rates (up to 320 kbps): the nearest is used and the result says so. The configuration is applied at the chosen rate.
 
 **Phone: YouTube through Diviora.** In the phone's Video & URL player a YouTube link now plays with your configuration and watermark: Diviora loads the video's sound and plays it in step with the muted picture. It works only for what plays inside Diviora, not for other apps.
 
@@ -284,3 +284,12 @@ Developer panel → Converter → **Screen recorder**. Press *Start recording*, 
 
 Converter → **Save to … / Change folder** picks the folder for everything the developer panel saves (converted files, recordings, reports, generated DLLs). It is remembered; the default is the Desktop. On phones files go to Download/Diviora and the app's library.
 
+## Approved developer devices
+
+Developer panel → Security → **Approved developer devices**.
+
+1. On the device that has your **signing key**: enter the number of devices allowed, press *Add this device*, and add the other devices' IDs (each device's login screen shows "This device: DIVIORA-HWID-…"), one per line with a label. Press *Sign, save and export the list*: it is saved as `developer_devices.txt` in your download folder.
+2. On each other device: login screen → **Import device pass** → choose that file, then log in.
+3. To switch the limit on in the app, the file must be in the build as `src-tauri/developer_devices.txt` (with your public key set as `DIVIORA_SIGNING_PUBKEY`). From then on, a device not on the list is refused before the password is checked, and you get the alert "Developer login tried on an unapproved device".
+
+To remove a device: save a new list without it and build it into the next version (a newer list replaces older ones everywhere). On Android, the Device ID changes if the app is uninstalled or its data cleared: add the new ID.

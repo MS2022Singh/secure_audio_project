@@ -328,7 +328,12 @@
                         <button class="btn-green" id="btnAuthenticateMaster">Unlock Master Panel</button>
                         <button class="btn-dark" id="btnOpenResetModal">🔐 Reset Password</button>
                     </div>
-                    <div id="lblMasterAuthError" style="color: var(--error-red); font-size: 12.5px; margin-top: 10px;"></div>
+                    <div id="lblMasterAuthError" style="color: var(--error-red); font-size: 12.5px; margin-top: 10px; white-space: pre-wrap; word-break: break-word;"></div>
+                    <div id="boxDevDevice" style="font-size: 12px; color: var(--text-muted); margin-top: 12px; word-break: break-all;">
+                        This device: <code id="lblDevDeviceId">…</code> <span id="lblDevDeviceState"></span>
+                        <div style="margin-top: 8px;"><button class="btn-dark" id="btnImportDevicePass">📥 Import device pass</button></div>
+                        <input type="file" id="fileDevicePass" style="display:none;" accept=".txt,text/plain" />
+                    </div>
                 </div>
             </div>
 
@@ -428,15 +433,12 @@
                             <option value="mp4">Processed video (MP4, recorded in real time) + MP3</option>
                             <option value="video">Processed video (WebM, recorded in real time) + WAV</option>
                         </select>
-                        <select id="selConvQuality" title="MP3 bit rate, or WAV bit depth"></select>
-                        <select id="selConvRate" title="Sample rate of the output (the configuration is applied at this rate)">
-                            <option value="0">Sample rate: as the source</option>
-                            <option value="44100">44.1 kHz</option>
-                            <option value="48000">48 kHz</option>
-                            <option value="88200">88.2 kHz (WAV)</option>
-                            <option value="96000">96 kHz (WAV)</option>
-                            <option value="192000">192 kHz (WAV)</option>
-                        </select>
+                        <label style="font-size: 12.5px;"><span id="lblConvQuality">Bit rate (kbps)</span>:
+                            <input id="selConvQuality" list="dlConvQuality" style="width: 110px;" title="Type any value or pick one. MP3: bit rate in kbps. WAV: bit depth (8, 16, 24, 32, or 32f / 64f for float)." /></label>
+                        <datalist id="dlConvQuality"></datalist>
+                        <label style="font-size: 12.5px;">Sample rate (Hz):
+                            <input id="selConvRate" list="dlConvRate" style="width: 110px;" placeholder="as source" title="Type any sample rate in Hz, or leave empty to keep the source's rate. The configuration is applied at this rate." /></label>
+                        <datalist id="dlConvRate"><option value="22050"><option value="32000"><option value="44100"><option value="48000"><option value="88200"><option value="96000"><option value="176400"><option value="192000"><option value="352800"><option value="384000"></datalist>
                         <button class="btn-outline-green" id="btnConvStart">▶ Convert</button>
                         <button class="btn-outline-green" id="btnConvCheckWm" title="The watermark is inaudible and hidden under the music (it does not show in an editor's spectrogram): this checks for it">🔎 Check a file for the watermark</button>
                         <input type="file" id="fileWmCheck" style="display:none;" accept="video/*,audio/*,.mkv,.mp4,.webm,.mov,.mp3,.m4a,.wav,.flac,.ogg" />
@@ -651,6 +653,17 @@
                         <button class="btn-dark" id="btnImportSigningKey">Import backup</button>
                     </div>
                     <input type="file" id="fileSigningBackup" style="display:none;" accept=".dvrkey" />
+                </div>
+                <div class="card" id="cardDevDevices">
+                    <h3 style="margin: 0 0 12px 0;">📱 Approved developer devices</h3>
+                    <p style="font-size: 12.5px; color: var(--text-muted); margin: 0 0 12px 0; line-height: 1.5;">Only the devices on this list can open the developer panel, whatever password is typed; other devices are refused before the password is checked, and you get an alert. You choose how many devices are allowed. The list is signed with your signing key, so nobody can add a device to it. Each device's ID is shown on its login screen. One device per line: Device ID, then a label (e.g. <i>DIVIORA-HWID-… Phone 2</i>).</p>
+                    <div id="lblDevDevicesStatus" style="font-size: 13px; margin-bottom: 10px; line-height: 1.55; word-break: break-all;">Loading...</div>
+                    <div style="display:flex; gap:10px; flex-wrap: wrap; align-items: center; margin-bottom: 10px;">
+                        <label style="font-size: 12.5px;">Number of devices allowed: <input type="number" id="numDevLimit" min="1" max="1000" value="4" style="width: 90px;" /></label>
+                        <button class="btn-dark" id="btnDevAddThis">➕ Add this device</button>
+                    </div>
+                    <textarea id="txtDevDevices" rows="5" placeholder="DIVIORA-HWID-…  PC 1" style="width: 100%; box-sizing: border-box; margin-bottom: 10px; font-family: monospace; font-size: 12px;"></textarea>
+                    <button class="btn-outline-green" id="btnDevSaveDevices">✍ Sign, save and export the list</button>
                 </div>
                 <div class="card">
                     <h3 style="margin: 0 0 12px 0;">🔐 Developer Password</h3>
@@ -1085,6 +1098,7 @@
                     loadSecurityAlerts();
                     loadInstallations();
                     refreshSigningStatus();
+                    refreshDevDevices();
                 } else {
                     document.getElementById('lblMasterAuthError').innerText = "Invalid Access Token";
                 }
@@ -1103,10 +1117,11 @@
             admin_token_rejected: 'Wrong developer token used on the licence server',
             invite_reused: 'Used invite token tried again',
             unknown_licence: 'Unknown licence key tried',
+            unapproved_dev_device: 'Developer login tried on an unapproved device',
         };
         const ALERT_LEVEL = {
             locked_config_tampered: 'high', debugger_detected: 'high', admin_token_rejected: 'high', developer_files_tampered: 'high',
-            dev_password_lockout: 'medium', licence_other_device: 'medium', unknown_licence: 'low', invite_reused: 'low',
+            dev_password_lockout: 'medium', unapproved_dev_device: 'high', licence_other_device: 'medium', unknown_licence: 'low', invite_reused: 'low',
         };
         const LEVEL_COLOR = { high: '#ff6b81', medium: '#ffb86b', low: '#9aa3b8' };
         async function loadSecurityAlerts() {
@@ -1511,7 +1526,7 @@
             }
             return { mime: '', ext: 'webm' };
         }
-        async function recordProcessedVideo(file, url, r, progress, preferMp4) {
+        async function recordProcessedVideo(file, url, r, progress, preferMp4, audioKbps) {
             if (typeof MediaRecorder === 'undefined') throw new Error('recording video is not supported on this device (use processed audio)');
             let ctx = null, v2 = null, objUrl = null;
             try {
@@ -1531,7 +1546,7 @@
                     if (!vtrack) throw new Error('no picture in this file: use Download processed audio');
                     const stream = new MediaStream([vtrack, ...dest.stream.getAudioTracks()]);
                     const { mime, ext } = pickVideoMime(!!preferMp4);
-                    const rec = new MediaRecorder(stream, mime ? { mimeType: mime, videoBitsPerSecond: 4000000, audioBitsPerSecond: 320000 } : {});
+                    const rec = new MediaRecorder(stream, mime ? { mimeType: mime, videoBitsPerSecond: 4000000, audioBitsPerSecond: (audioKbps > 0 ? audioKbps : 320) * 1000 } : {});
                     const chunks = [];
                     rec.ondataavailable = (ev) => { if (ev.data && ev.data.size) chunks.push(ev.data); };
                     const done = new Promise(ok => { rec.onstop = ok; });
@@ -1599,13 +1614,15 @@
             document.getElementById('folderConvInput').addEventListener('change', (e) => { addToQueue(Array.from(e.target.files || [])); e.target.value = ''; });
             document.getElementById('btnConvClear').addEventListener('click', () => { convFiles = []; document.getElementById('txtConvLinks').value = ''; showQueue(); lbl.innerText = ''; });
             const qSel = document.getElementById('selConvQuality'), outSel = document.getElementById('selConvOutput');
+            let lastMp3 = null;
             function fillQuality() {
                 const mp3 = outSel.value === 'mp3' || outSel.value === 'mp4';
-                const opts = mp3 ? [['320', 'MP3 320 kbps'], ['256', 'MP3 256 kbps'], ['224', 'MP3 224 kbps'], ['192', 'MP3 192 kbps'], ['160', 'MP3 160 kbps'], ['128', 'MP3 128 kbps'], ['96', 'MP3 96 kbps']]
-                                 : [['32', 'WAV 32-bit float'], ['24', 'WAV 24-bit'], ['16', 'WAV 16-bit']];
-                qSel.innerHTML = opts.map(([v, t]) => `<option value="${v}">${t}</option>`).join('');
-                for (const o of document.getElementById('selConvRate').options) if (+o.value > 48000) o.disabled = mp3;
-                if (mp3 && +document.getElementById('selConvRate').value > 48000) document.getElementById('selConvRate').value = '48000';
+                if (mp3 === lastMp3) return;
+                lastMp3 = mp3;
+                document.getElementById('lblConvQuality').textContent = mp3 ? 'Bit rate (kbps)' : 'Bit depth';
+                const opts = mp3 ? ['320', '256', '224', '192', '160', '128', '96', '64'] : ['16', '24', '32', '32f', '64f', '8'];
+                document.getElementById('dlConvQuality').innerHTML = opts.map(v => `<option value="${v}">`).join('');
+                qSel.value = mp3 ? '320' : '32f';
             }
             outSel.addEventListener('change', fillQuality);
             fillQuality();
@@ -1619,8 +1636,8 @@
                 const out = document.getElementById('selConvOutput').value;
                 const video = out === 'mp4' || out === 'video';
                 const format = (out === 'mp3' || out === 'mp4') ? 'mp3' : 'wav';
-                const q = parseInt(qSel.value) || 0, rate = parseInt(document.getElementById('selConvRate').value) || 0;
-                const opts = { format, bitrate: format === 'mp3' ? q : null, bits: format === 'wav' ? q : null, sampleRate: rate || null };
+                const qText = qSel.value.trim(), q = parseInt(qText) || 0, rate = parseInt(document.getElementById('selConvRate').value) || 0;
+                const opts = { format, bitrate: format === 'mp3' ? q : null, bits: format === 'wav' ? qText : null, sampleRate: rate || null };
                 btn.disabled = true;
                 const results = [];
                 const show = (cur) => { lbl.innerText = results.join('\n') + (cur ? (results.length ? '\n' : '') + cur : ''); };
@@ -1637,7 +1654,7 @@
                         if (video && isYt) {
                             line += '\n    ✖ video: YouTube pictures cannot be recorded here; use the Screen recorder for the video (the sound above is processed).';
                         } else if (video) {
-                            try { line += '\n    ✔ video: ' + await recordProcessedVideo(j.file || null, j.url || null, r, (t) => show(head + t), out === 'mp4'); }
+                            try { line += '\n    ✔ video: ' + await recordProcessedVideo(j.file || null, j.url || null, r, (t) => show(head + t), out === 'mp4', format === 'mp3' ? q : 320); }
                             catch (err) { line += '\n    ✖ video: ' + (err && err.message ? err.message : err); }
                         }
                         results.push(line);
@@ -2163,6 +2180,58 @@
             try { alert(await invokeCmd('generate_config_dll', { deviceId: id })); }
             catch (err) { alert("Generate DLL failed: " + err); }
             finally { b.disabled = false; b.textContent = t; }
+        });
+
+        // Approved developer devices
+        async function refreshDeviceInfo() {
+            try {
+                const d = await invokeCmd('developer_device_info');
+                document.getElementById('lblDevDeviceId').textContent = d.device_id;
+                document.getElementById('lblDevDeviceState').textContent = !d.enforced ? '' : (d.approved ? '✔ approved developer device' : '✖ not an approved developer device');
+            } catch (e) {}
+        }
+        refreshDeviceInfo();
+        document.getElementById('btnImportDevicePass').addEventListener('click', () => document.getElementById('fileDevicePass').click());
+        document.getElementById('fileDevicePass').addEventListener('change', async (e) => {
+            const f = e.target.files[0]; e.target.value = '';
+            if (!f) return;
+            try { alert(await invokeCmd('import_developer_devices', { text: await f.text() })); }
+            catch (err) { alert("Import failed: " + err); }
+            refreshDeviceInfo();
+        });
+        async function refreshDevDevices() {
+            const lbl = document.getElementById('lblDevDevicesStatus');
+            try {
+                const st = await invokeCmd('developer_devices_state');
+                const parts = [];
+                parts.push(st.enforced ? '✔ This app version allows only approved devices.'
+                    : (st.build_has_key ? 'Not switched on in this app version yet: after you save the list, put developer_devices.txt in the project (src-tauri/developer_devices.txt) or send it to me; the next version enforces it.'
+                                        : 'Not switched on: needs your signing public key in the build (GitHub variable DIVIORA_SIGNING_PUBKEY, see Developer Signing Key) and the saved list in the project.'));
+                if (!st.has_key) parts.push('✖ No signing key on this device: the list can be signed only on the device that has your signing key (or import the key backup here).');
+                if (st.devices.length) {
+                    parts.push(`Current list (revision ${st.revision}): ${st.devices.length} of ${st.limit} device(s): ` +
+                        st.devices.map(d => htmlEsc(d.label || d.tag.slice(0, 8)) + (d.tag === st.this_tag ? ' (this device)' : '')).join(', '));
+                    document.getElementById('numDevLimit').value = st.limit;
+                    if (!document.getElementById('txtDevDevices').value.trim())
+                        document.getElementById('txtDevDevices').value = st.devices.map(d => d.tag + ' ' + d.label).join('\n');
+                }
+                lbl.innerHTML = parts.join('<br>');
+                document.getElementById('btnDevAddThis').dataset.id = st.this_device_id;
+            } catch (e) { lbl.textContent = String(e); }
+        }
+        document.getElementById('btnDevAddThis').addEventListener('click', (e) => {
+            const id = e.currentTarget.dataset.id; if (!id) return;
+            const ta = document.getElementById('txtDevDevices');
+            if (!ta.value.includes(id)) ta.value = (ta.value.trim() ? ta.value.trim() + '\n' : '') + id + ' ' + (document.body.classList.contains('mobile') ? 'Phone' : 'PC');
+        });
+        document.getElementById('btnDevSaveDevices').addEventListener('click', async () => {
+            const devices = document.getElementById('txtDevDevices').value.split('\n').map(l => l.trim()).filter(Boolean)
+                .map(l => { const m = l.match(/^(\S+)\s*(.*)$/); return { id: m[1], label: m[2] || '' }; });
+            const limit = parseInt(document.getElementById('numDevLimit').value) || 0;
+            if (!confirm(`Sign the list: ${devices.length} device(s), at most ${limit} allowed? Devices not on it will be refused once the list is in the app.`)) return;
+            try { alert(await invokeCmd('save_developer_devices', { limit, devices })); }
+            catch (err) { alert("Save failed: " + err); }
+            refreshDevDevices(); refreshDeviceInfo();
         });
 
         // Developer signing key

@@ -11,6 +11,7 @@
 //!   reboots, changes on a Windows reinstall), not the computer/user name.
 
 pub mod alerts;
+pub mod devices;
 
 use sha2::Sha256;
 use std::fs;
