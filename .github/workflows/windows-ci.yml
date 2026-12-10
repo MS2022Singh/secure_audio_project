@@ -67,7 +67,7 @@ jobs:
 
       - name: Tauri app unit tests (password hashing, config file format)
         working-directory: src-tauri
-        run: cargo test --lib
+        run: cargo test --lib -- --test-threads=1
 
       - uses: actions/setup-node@v4
         with:
