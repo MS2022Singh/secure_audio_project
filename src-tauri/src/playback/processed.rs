@@ -128,7 +128,9 @@ impl<S: Source<Item = f32>> ProcessedSource<S> {
     /// audio thread switches to it between frames.
     pub fn live(inner: S, initial: Option<String>) -> Self {
         // The speakers are looked up once here (on the playback thread), not in the watcher.
-        let device = crate::playback::manager::default_output_name();
+        // (Not in unit tests: the build machine's audio stack can crash when it is asked
+        // for speakers right after another test closed its stream.)
+        let device = if cfg!(test) { String::new() } else { crate::playback::manager::default_output_name() };
         let channels = (inner.channels() as usize).clamp(1, diviora_dsp::eqapo::MAX_CHANNELS);
         let b = build(initial.as_deref().unwrap_or(""), inner.sample_rate(), channels, &device, true);
         let mut me = ProcessedSource {
