@@ -228,6 +228,12 @@ jobs:
           unzip -l apk/Diviora-android-test.apk | grep "lib/"
           ls -la apk
 
+      - name: Free disk space for the emulator (build files are no longer needed; the APKs are in apk/)
+        run: |
+          rm -rf src-tauri/target diviora-dsp/target ~/.cargo/registry/cache ~/.gradle/caches
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/local/share/powershell || true
+          df -h /
+
       - name: Enable KVM for the emulator
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
