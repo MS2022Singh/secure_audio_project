@@ -12,24 +12,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Developer password from the private repository secret (if set)
-        shell: bash
-        env:
-          ACCESS: ${{ secrets.DIVIORA_DEVELOPER_ACCESS }}
-        run: |
-          # The developer_access.json that "Change password" saved (salted hashes only, never
-          # the password), kept as a secret instead of in the public repository. Every build
-          # then accepts the changed password on every device.
-          if [ -n "$ACCESS" ]; then
-            printf '%s\n' "$ACCESS" > src-tauri/developer_access.json
-            for k in '"version"' '"rounds"' '"salt"' '"password_hash"' '"recovery_salt"' '"recovery_hash"'; do
-              grep -q "$k" src-tauri/developer_access.json || { echo "::error::DIVIORA_DEVELOPER_ACCESS is not a developer_access.json file (missing $k)"; exit 1; }
-            done
-            echo "Using the developer password from the DIVIORA_DEVELOPER_ACCESS secret."
-          else
-            echo "DIVIORA_DEVELOPER_ACCESS not set: using src-tauri/developer_access.json from the repository."
-          fi
-
       - name: Rust toolchain
         run: rustup target add x86_64-pc-windows-msvc
 
@@ -181,24 +163,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
-      - name: Developer password from the private repository secret (if set)
-        shell: bash
-        env:
-          ACCESS: ${{ secrets.DIVIORA_DEVELOPER_ACCESS }}
-        run: |
-          # The developer_access.json that "Change password" saved (salted hashes only, never
-          # the password), kept as a secret instead of in the public repository. Every build
-          # then accepts the changed password on every device.
-          if [ -n "$ACCESS" ]; then
-            printf '%s\n' "$ACCESS" > src-tauri/developer_access.json
-            for k in '"version"' '"rounds"' '"salt"' '"password_hash"' '"recovery_salt"' '"recovery_hash"'; do
-              grep -q "$k" src-tauri/developer_access.json || { echo "::error::DIVIORA_DEVELOPER_ACCESS is not a developer_access.json file (missing $k)"; exit 1; }
-            done
-            echo "Using the developer password from the DIVIORA_DEVELOPER_ACCESS secret."
-          else
-            echo "DIVIORA_DEVELOPER_ACCESS not set: using src-tauri/developer_access.json from the repository."
-          fi
 
       - uses: actions/setup-java@v4
         with:

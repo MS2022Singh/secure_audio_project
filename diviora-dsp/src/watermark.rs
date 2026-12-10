@@ -5,8 +5,9 @@
 //! the Signature ID. Each bit lasts 40 ms, with 5 ms raised-cosine edges (no clicks).
 //! One burst is 1.92 s; bursts repeat every `interval_s` seconds (0 = continuously).
 //!
-//! Clip mode: a developer-uploaded clip (mono) is looped and mixed at the same amplitude,
-//! with the same timing and gating as the tone.
+//! Clip mode: a developer-uploaded clip (mono) is mixed in WHOLE, unchanged (its peak at the
+//! amplitude): once at the start of every interval (interval 0 = looped continuously), so a
+//! spectral picture in the clip shows in a spectrogram exactly as designed. No on/off keying.
 //!
 //! "Auto" gating: the watermark follows the programme level, so it is only present
 //! (and masked) while audio is playing, never as a tone in silence.
@@ -75,7 +76,6 @@ pub struct Watermarker {
     phase_inc: f64,
     tone_ok: bool,
     clip: Vec<f32>,
-    clip_pos: usize,
     pattern: Vec<bool>,
     spb: u64,           // samples per bit
     edge: u64,          // samples per edge ramp
@@ -95,18 +95,19 @@ impl Watermarker {
         let spb = (BIT_SECONDS * sr).round().max(1.0) as u64;
         let pattern = pattern(&spec.id);
         let burst_len = spb * pattern.len() as u64;
-        let period = if spec.interval_s > 0.0 { ((spec.interval_s * sr) as u64).max(burst_len) } else { 0 };
         let clip = match &spec.clip {
             Some(c) if !c.is_empty() => resample_linear(c, spec.clip_rate.max(1), sample_rate.max(1)),
             _ => Vec::new(),
         };
+        // A clip plays whole: the interval is at least its length.
+        let unit = if clip.is_empty() { burst_len } else { clip.len() as u64 };
+        let period = if spec.interval_s > 0.0 { ((spec.interval_s * sr) as u64).max(unit) } else { 0 };
         Watermarker {
             amp: spec.amp.clamp(0.0, 0.05) as f32,
             phase: 0.0,
             phase_inc: 2.0 * PI * spec.freq / sr,
             tone_ok: spec.freq > 0.0 && spec.freq < 0.475 * sr,
             clip,
-            clip_pos: 0,
             pattern,
             spb,
             edge: ((EDGE_SECONDS * sr) as u64).clamp(1, spb / 2),
@@ -158,24 +159,28 @@ impl Watermarker {
 
         let active_time = f >= self.start && (self.end == 0 || f < self.end);
         let mut w = 0.0f32;
-        if active_time {
+        if active_time && !self.clip.is_empty() {
+            // Clip mode: the whole clip from the start of each interval (or looped).
+            let rel = f - self.start;
+            let l = self.clip.len() as u64;
+            let pos = if self.period > 0 { rel % self.period } else { rel % l };
+            if pos < l {
+                let gate = if self.gate { (self.env / 0.02).min(1.0) } else { 1.0 };
+                w = self.amp * gate * self.clip[pos as usize];
+            }
+        } else if active_time {
             let rel = f - self.start;
             let pos = if self.period > 0 { rel % self.period } else { rel % self.burst_len };
             let key = self.keying(pos);
             if key > 0.0 {
                 let gate = if self.gate { (self.env / 0.02).min(1.0) } else { 1.0 };
-                let carrier = if !self.clip.is_empty() {
-                    self.clip[self.clip_pos]
-                } else if self.tone_ok {
+                let carrier = if self.tone_ok {
                     self.phase.sin() as f32
                 } else {
                     0.0
                 };
                 w = self.amp * key * gate * carrier;
             }
-        }
-        if !self.clip.is_empty() {
-            self.clip_pos = (self.clip_pos + 1) % self.clip.len();
         }
         self.phase += self.phase_inc;
         if self.phase > 2.0 * PI {
@@ -241,10 +246,10 @@ pub fn detect_clip(samples: &[f32], sample_rate: u32, spec: &WatermarkSpec) -> D
         return none;
     }
     let x = &samples[..samples.len().min(sr * 90)];
-    if x.len() < (wm.burst_len as usize).min(l) {
+    if x.len() < l.min(sr * 2) {
         return none;
     }
-    let period = if wm.period > 0 { wm.period as usize } else { wm.burst_len as usize };
+    let period = if wm.period > 0 { wm.period as usize } else { l };
     let gcd = |mut a: usize, mut b: usize| { while b != 0 { let t = a % b; a = b; b = t; } a };
     let cycle = (period / gcd(period, l)).saturating_mul(l).min(sr * 120).max(1);
     let r: Vec<f32> = (0..x.len() + cycle).map(|_| { let mut f = [0.0f32]; wm.process_frame(&mut f); f[0] }).collect();
@@ -493,6 +498,26 @@ mod tests {
             let none = detect(&input, sr, 16000.0, "dev-key-v1");
             assert!(!none.found, "seed {}: found in unmarked audio {:?}", seed, none);
         }
+    }
+
+    #[test]
+    fn clip_is_mixed_whole_and_unchanged() {
+        // A "spectral picture" clip must come out exactly as designed (scaled to the amplitude),
+        // not chopped: every sample of the clip, at the start of each interval.
+        let sr = 48000u32;
+        let clip: Vec<f32> = (0..sr as usize).map(|i| (i as f32 * 0.37).sin() * (i as f32 * 0.0011).cos()).collect();
+        let peak = clip.iter().fold(0.0f32, |m, x| m.max(x.abs()));
+        let clip: Vec<f32> = clip.iter().map(|x| x / peak).collect();
+        let spec = WatermarkSpec { clip: Some(clip.clone()), clip_rate: sr, amp: 0.001, interval_s: 3.0, gate_on_signal: false, ..Default::default() };
+        let input = vec![0.0f32; sr as usize * 7];
+        let out = run(&spec, &input, sr);
+        for start in [0usize, 3 * sr as usize, 6 * sr as usize] {
+            for (i, c) in clip.iter().enumerate().step_by(97) {
+                assert!((out[start + i] - 0.001 * c).abs() < 1e-7, "at {}+{}", start, i);
+            }
+        }
+        // Silent between the clips.
+        assert!(out[sr as usize + 10..3 * sr as usize].iter().all(|x| *x == 0.0));
     }
 
     #[test]

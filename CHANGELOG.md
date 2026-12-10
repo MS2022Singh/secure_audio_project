@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased — one developer password for all devices
+## Unreleased — clip watermark mixed whole
 
-- Builds take the developer password file from the private repository secret `DIVIORA_DEVELOPER_ACCESS` when it is set (a malformed value stops the build), so a password changed in the developer panel works on every device after the next update, without putting its hash in the public repository.
+- A predesigned watermark clip is now mixed in whole and unchanged (peak at the Amplitude), once at the start of every interval (interval 0 = looped continuously), so a spectral picture in it shows in a spectrogram as designed. Before, it was chopped by the tone's on/off code. Detection follows the same mixing.
 
 ## Unreleased — phone video sound processed, peak limiter, watermark checks
 
