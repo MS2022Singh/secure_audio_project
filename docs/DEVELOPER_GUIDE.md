@@ -272,6 +272,10 @@ Developer panel → section 01 → **Converter**. Add files and/or paste direct 
 
 Formats: MP3 (320 kbps, the watermark is verified in the file), WAV, MP4 + MP3, WebM + WAV. MP4 needs a WebView that can record MP4 (current Edge WebView2 on Windows, recent Android System WebView); otherwise the video is saved as WebM and the result says so.
 
+**Queue and quality.** *Add files* and *Add folder* add to the queue (a folder adds every audio / video file in it); links can be direct media links or YouTube links (YouTube gives the processed sound as MP3 / WAV; for its picture use the Screen recorder). *Clear queue* empties it. Next to the output type choose the MP3 bit rate (96–320 kbps) or the WAV bit depth (16-bit, 24-bit, 32-bit float), and the sample rate (as the source, 44.1, 48, 88.2, 96 or 192 kHz; MP3 at most 48 kHz). The configuration is applied at the chosen rate.
+
+**Phone: YouTube through Diviora.** In the phone's Video & URL player a YouTube link now plays with your configuration and watermark: Diviora loads the video's sound and plays it in step with the muted picture. It works only for what plays inside Diviora, not for other apps.
+
 ## Screen recorder (PC)
 
 Developer panel → Converter → **Screen recorder**. Press *Start recording*, choose a screen, window or tab in the Windows picker and tick *Share system audio*. *Stop and save* writes an MP4 (or WebM) to the Desktop, plus an MP3 of the sound if ticked. The video is written to disk while recording. When the Diviora engine runs on the speakers, the recorded sound already has your configuration and watermark and is not processed again. On phones, use the phone's own screen recorder (sound: Media) and add the recording to the Converter.

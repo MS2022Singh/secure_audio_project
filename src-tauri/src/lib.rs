@@ -5,6 +5,7 @@ pub mod drop;
 pub mod library;
 pub mod playback;
 pub mod security;
+pub mod youtube;
 pub use diviora_client::apo_config;
 pub use playback::manager::PlaybackManager;
 
@@ -150,7 +151,7 @@ pub fn run() {
             commands::export_signing_backup,
             commands::import_signing_key,
             commands::generate_config_dll,
-            commands::save_processed_video, commands::recording_append, commands::media_cache_append, commands::media_cache_download, commands::video_audio, commands::video_audio_position, commands::verify_watermark_bytes, commands::get_export_dir, commands::choose_export_dir,
+            commands::save_processed_video, commands::recording_append, commands::media_cache_append, commands::media_cache_download, commands::video_audio, commands::video_audio_position, commands::youtube_open, commands::youtube_progress, commands::verify_watermark_bytes, commands::get_export_dir, commands::choose_export_dir,
             commands::reset_master_password,
             commands::generate_invite_token,
             commands::export_processed_audio_file,

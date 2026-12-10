@@ -1447,6 +1447,34 @@ pub async fn media_cache_download(url: String) -> Result<String, String> {
     }).await.map_err(|e| e.to_string())?
 }
 
+static YT_PROGRESS: Mutex<(u64, u64)> = Mutex::new((0, 0));
+
+/// Phones: a YouTube link played through the Diviora player. Finds the video's streams,
+/// loads its sound into the app's storage and returns the picture link (played muted).
+#[tauri::command]
+pub async fn youtube_open(url: String) -> Result<serde_json::Value, String> {
+    require_access()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        *YT_PROGRESS.lock().unwrap() = (0, 0);
+        let s = crate::youtube::resolve(&url)?;
+        let path = media_cache_file("youtube.m4a");
+        if let Some(d) = path.parent() {
+            let _ = fs::remove_dir_all(d);
+            fs::create_dir_all(d).map_err(|e| e.to_string())?;
+        }
+        *MEDIA_CACHED.lock().unwrap() = None;
+        crate::youtube::download_audio(&s, &path, |done, total| *YT_PROGRESS.lock().unwrap() = (done, total))?;
+        *MEDIA_CACHED.lock().unwrap() = Some(path);
+        Ok(serde_json::json!({ "title": s.title, "duration": s.duration, "video_url": s.video_url }))
+    }).await.map_err(|e| e.to_string())?
+}
+
+/// How much of the YouTube sound has been loaded (bytes done, total; total 0 = unknown).
+#[tauri::command]
+pub fn youtube_progress() -> (u64, u64) {
+    *YT_PROGRESS.lock().unwrap()
+}
+
 /// The video's sound in the Diviora player: "play" (from `at` seconds), "pause", "resume",
 /// "stop". Returns the player position in seconds.
 #[tauri::command]
@@ -1798,12 +1826,13 @@ fn save_export(file_name: &str, bytes: &[u8]) -> Result<PathBuf, String> {
 
 /// Developer only: processed version (configuration + watermark) of what the Video & URL
 /// player plays: a local video/audio file (sent as base64) or a direct https media link.
-/// YouTube is not supported (its terms do not allow downloading, and the embed gives no
-/// access to the sound). Returns where it was saved, plus the processed sound as a 16-bit
+/// YouTube links: their sound stream. Output sample rate, MP3 bit rate and WAV bit depth
+/// can be chosen. Returns where it was saved, plus the processed sound as a 16-bit
 /// WAV (base64) when `want_audio` is set, so the page can build a processed video from it.
 #[tauri::command]
 pub async fn export_processed_media(name: String, data_b64: Option<String>, url: Option<String>, want_audio: Option<bool>,
-                                    format: Option<String>, recorded: Option<bool>, recording_path: Option<String>) -> Result<serde_json::Value, String> {
+                                    format: Option<String>, recorded: Option<bool>, recording_path: Option<String>,
+                                    bitrate: Option<u32>, bits: Option<u16>, sample_rate: Option<u32>) -> Result<serde_json::Value, String> {
     require_developer()?;
     tauri::async_runtime::spawn_blocking(move || {
         let (bytes, label) = match (data_b64, url) {
@@ -1818,17 +1847,32 @@ pub async fn export_processed_media(name: String, data_b64: Option<String>, url:
             (None, Some(u)) => {
                 let u = u.trim().to_string();
                 let lower = u.to_lowercase();
-                if lower.contains("youtube.com") || lower.contains("youtu.be") || lower.contains("youtube-nocookie.com") {
-                    return Err("The converter cannot read YouTube links directly. Use the Screen recorder (developer panel → Converter) to capture it with processed sound, or add the file / a direct media link.".to_string());
-                }
                 if !lower.starts_with("https://") { return Err("Only https:// links can be downloaded.".into()); }
+                if crate::youtube::video_id(&u).is_some() {
+                    // YouTube: its sound stream (AAC), read the way the phone player does.
+                    let s = crate::youtube::resolve(&u)?;
+                    let tmp = diviora_client::state::client_dir().join("media_cache").join("convert.m4a");
+                    if let Some(d) = tmp.parent() { fs::create_dir_all(d).map_err(|e| e.to_string())?; }
+                    crate::youtube::download_audio(&s, &tmp, |_, _| {})?;
+                    let b = fs::read(&tmp).map_err(|e| e.to_string());
+                    let _ = fs::remove_file(&tmp);
+                    (b?, s.title)
+                } else {
                 let b = diviora_client::server::get_bytes(&u, 500 * 1024 * 1024)?;
                 let n = u.rsplit('/').next().unwrap_or("media").split('?').next().unwrap_or("media").to_string();
                 (b, n)
+                }
             }
             _ => return Err("Open a file or paste a link first.".into()),
         };
-        let (original, sr, ch) = decode_media_bytes(bytes)?;
+        let (original, src_sr, ch) = decode_media_bytes(bytes)?;
+        let mp3 = format.as_deref().map(|f| f.eq_ignore_ascii_case("mp3")).unwrap_or(false);
+        // Output sample rate chosen by the developer (MP3 at most 48 kHz); the configuration
+        // is applied at the output rate.
+        let mut rate_note = String::new();
+        let mut sr = match sample_rate { Some(r) if (8000..=384_000).contains(&r) => r, _ => src_sr };
+        if mp3 && sr > 48_000 { sr = 48_000; rate_note = " (MP3 allows at most 48 kHz)".into(); }
+        let original = resample_interleaved(original, ch as usize, src_sr, sr);
         // A screen recording on a PC whose Windows audio runs the Diviora engine already has
         // the configuration and watermark in its sound: it is not processed a second time.
         let already = recorded.unwrap_or(false) && system_engine_handles_output();
@@ -1836,10 +1880,11 @@ pub async fn export_processed_media(name: String, data_b64: Option<String>, url:
         // Boosts are kept: a look-ahead peak limiter turns only the peaks down (no cut-off).
         let mut samples = original;
         let stages = diviora_dsp::analysis::process_file_samples_limited(&payload, &mut samples, sr, ch as usize);
-        let mp3 = format.as_deref().map(|f| f.eq_ignore_ascii_case("mp3")).unwrap_or(false);
+        let kbps = mp3_kbps(bitrate);
+        let wav_bits = match bits { Some(16) => 16, Some(24) => 24, _ => 32 };
         let mut wm_note = String::new();
         let out = if mp3 {
-            let bytes = mp3_bytes(&samples, sr, ch)?;
+            let bytes = mp3_bytes_at(&samples, sr, ch, kbps)?;
             // MP3 drops faint high sounds: check that the watermark is still in the file.
             if let Some(w) = diviora_dsp::eqapo::parse(&payload, None).stages.into_iter().find_map(|(_, s)| match s {
                 diviora_dsp::eqapo::Stage::Watermark(w) => Some(w), _ => None }) {
@@ -1859,17 +1904,18 @@ pub async fn export_processed_media(name: String, data_b64: Option<String>, url:
                 wm_note = if d.found { format!(", watermark verified in the file (score {:.2})", d.score) }
                           else { format!(", ✖ watermark not detected in the file (score {:.2}; the clip may be too short or too quiet)", d.score) };
             }
-            let wav = diviora_dsp::analysis::wav_f32(&samples, sr, ch);
+            let wav = match wav_bits { 16 => wav_i16(&samples, sr, ch), 24 => wav_i24(&samples, sr, ch), _ => diviora_dsp::analysis::wav_f32(&samples, sr, ch) };
             save_export(&format!("{}_DIVIORA_PROCESSED.wav", safe_stem(&label)), &wav)?
         };
         let audio = if want_audio.unwrap_or(false) { Some(diviora_client::seal::b64(&wav_i16(&samples, sr, ch))) } else { None };
         Ok(serde_json::json!({
             "path": out.display().to_string(),
-            "summary": format!("{}{}{}{}, {:.1} s, {} Hz, {} ch",
+            "summary": format!("{}{}{}{}, {:.1} s, {} Hz{}, {} ch, {}",
                 if already { "recorded through the Diviora engine in Windows audio (configuration and watermark already in the sound)".to_string() } else { format!("{} stage(s) applied", stages) },
                 if payload.contains("DivioraWatermark:") { ", watermark embedded" } else { "" }, wm_note,
                 if stages > 0 { ", peak-limited (boost kept)" } else { "" },
-                samples.len() as f64 / (sr as f64 * ch as f64), sr, ch),
+                samples.len() as f64 / (sr as f64 * ch as f64), sr, rate_note, ch,
+                if mp3 { format!("MP3 {} kbps", kbps) } else if wav_bits == 32 { "WAV 32-bit float".to_string() } else { format!("WAV {}-bit", wav_bits) }),
             "audio_wav_b64": audio,
             "stem": safe_stem(&label),
         }))
@@ -1910,8 +1956,47 @@ pub fn recording_append(stem: String, ext: String, data_b64: String, first: bool
     Ok(path.display().to_string())
 }
 
+/// MP3 bit rates the developer can choose (kbps); anything else becomes 320.
+fn mp3_kbps(k: Option<u32>) -> u32 {
+    match k { Some(v) if [96, 128, 160, 192, 224, 256, 320].contains(&v) => v, _ => 320 }
+}
+
+/// Interleaved audio at another sample rate (windowed-sinc, per channel).
+fn resample_interleaved(x: Vec<f32>, ch: usize, from: u32, to: u32) -> Vec<f32> {
+    let ch = ch.max(1);
+    if from == to || from == 0 || x.is_empty() { return x; }
+    let chans: Vec<Vec<f32>> = (0..ch).map(|c| {
+        let one: Vec<f32> = x.iter().skip(c).step_by(ch).copied().collect();
+        diviora_dsp::wav::resample(&one, from, to)
+    }).collect();
+    let n = chans.iter().map(|c| c.len()).min().unwrap_or(0);
+    let mut out = Vec::with_capacity(n * ch);
+    for i in 0..n { for c in &chans { out.push(c[i]); } }
+    out
+}
+
+/// 24-bit PCM WAV.
+fn wav_i24(samples: &[f32], sr: u32, ch: u16) -> Vec<u8> {
+    let data = samples.len() as u32 * 3;
+    let mut v = Vec::with_capacity(44 + data as usize);
+    v.extend_from_slice(b"RIFF"); v.extend_from_slice(&(36 + data).to_le_bytes()); v.extend_from_slice(b"WAVEfmt ");
+    v.extend_from_slice(&16u32.to_le_bytes()); v.extend_from_slice(&1u16.to_le_bytes()); v.extend_from_slice(&ch.to_le_bytes());
+    v.extend_from_slice(&sr.to_le_bytes()); v.extend_from_slice(&(sr * ch as u32 * 3).to_le_bytes());
+    v.extend_from_slice(&(ch * 3).to_le_bytes()); v.extend_from_slice(&24u16.to_le_bytes());
+    v.extend_from_slice(b"data"); v.extend_from_slice(&data.to_le_bytes());
+    for s in samples {
+        let i = (s.clamp(-1.0, 1.0) * 8_388_607.0).round() as i32;
+        v.extend_from_slice(&i.to_le_bytes()[..3]);
+    }
+    v
+}
+
 /// MP3, 320 kbps (more than two channels are mixed down to stereo).
 fn mp3_bytes(samples: &[f32], sr: u32, ch: u16) -> Result<Vec<u8>, String> {
+    mp3_bytes_at(samples, sr, ch, 320)
+}
+
+fn mp3_bytes_at(samples: &[f32], sr: u32, ch: u16, kbps: u32) -> Result<Vec<u8>, String> {
     let ch = ch.max(1) as usize;
     let (pcm, out_ch): (std::borrow::Cow<[f32]>, u16) = if ch <= 2 { (samples.into(), ch as u16) } else {
         (samples.chunks(ch).flat_map(|f| {
@@ -1921,7 +2006,7 @@ fn mp3_bytes(samples: &[f32], sr: u32, ch: u16) -> Result<Vec<u8>, String> {
             [l * k, r * k]
         }).collect::<Vec<f32>>().into(), 2)
     };
-    let mut e = rusty_mp3::Mp3Encoder::new(rusty_mp3::Mp3EncoderConfig { bitrate_kbps: 320, vbr_quality: None });
+    let mut e = rusty_mp3::Mp3Encoder::new(rusty_mp3::Mp3EncoderConfig { bitrate_kbps: kbps, vbr_quality: None });
     e.push_pcm_f32(&pcm, out_ch, sr).map_err(|e| format!("MP3 encoding failed: {:?}", e))?;
     e.finish();
     let mut out = Vec::new();
@@ -2715,6 +2800,23 @@ mod player_check_tests {
 
 #[cfg(test)]
 mod media_decode_tests {
+    #[test]
+    fn converter_rate_and_depth_options() {
+        let sr = 44_100u32;
+        let x: Vec<f32> = (0..sr as usize).flat_map(|i| { let v = (i as f32 * 0.05).sin() * 0.5; [v, -v] }).collect();
+        let y = super::resample_interleaved(x.clone(), 2, sr, 48_000);
+        assert!((y.len() as i64 - 96_000).abs() <= 4, "{}", y.len());
+        assert!(y.chunks(2).skip(100).take(1000).all(|f| (f[0] + f[1]).abs() < 1e-3), "channels stay apart");
+        let w = super::wav_i24(&x, sr, 2);
+        assert_eq!(w.len(), 44 + x.len() * 3);
+        assert_eq!(u16::from_le_bytes([w[34], w[35]]), 24);
+        assert_eq!(super::mp3_kbps(Some(192)), 192);
+        assert_eq!(super::mp3_kbps(Some(999)), 320);
+        let m = super::mp3_bytes_at(&x, sr, 2, 128).unwrap();
+        let h = super::mp3_bytes_at(&x, sr, 2, 320).unwrap();
+        assert!(m.len() * 2 < h.len(), "{} vs {}", m.len(), h.len());
+    }
+
     #[test]
     fn mp3_export_keeps_the_watermark() {
         let sr = 48000u32;

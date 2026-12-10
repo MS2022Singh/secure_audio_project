@@ -21,6 +21,8 @@ serde_json = "1.0"
 rodio = "0.17"
 # Sound of MP4 / M4A / MOV videos (developer export from the video player).
 rusty_mp3 = "1.2"
+# In-app update download (Android) and YouTube streams (rustls with bundled root certificates).
+ureq = { version = "2", features = ["json"] }
 symphonia = { version = "0.5", default-features = false, features = ["isomp4", "aac", "mp3", "wav", "flac", "ogg", "vorbis", "pcm"] }
 walkdir = "2.4"
 sha2 = "0.10"
@@ -39,10 +41,6 @@ diviora-client = { path = "../diviora-client" }
 minisign-verify = "0.2"
 winreg = "0.52"
 windows-sys = { version = "0.52", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Security_Cryptography", "Win32_Graphics_Gdi", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Diagnostics_Debug"] }
-
-[target.'cfg(target_os = "android")'.dependencies]
-# In-app update download (rustls with bundled root certificates).
-ureq = "2"
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 # Windows' own TLS stack and certificate store (like Chrome), so antivirus HTTPS scanning or

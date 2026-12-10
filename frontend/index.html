@@ -407,23 +407,35 @@
 
                 <div class="card" id="cardConverter">
                     <h3 style="margin: 0 0 8px 0;">🎞️ Converter (developer only)</h3>
-                    <p style="font-size: 12.5px; color: var(--text-muted); margin: 0 0 12px 0;">Files or direct https:// media links → copies with your configuration and the watermark applied. The configuration stays encrypted inside Diviora: it is never written into the output files. For streaming sites (YouTube and others) use the screen recorder below.</p>
+                    <p style="font-size: 12.5px; color: var(--text-muted); margin: 0 0 12px 0;">Files, folders, direct https:// media links and YouTube links → copies with your configuration and the watermark applied, one after another (queue). The configuration stays encrypted inside Diviora: it is never written into the output files. For other streaming sites use the screen recorder below.</p>
                     <div style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 12px;">
                         <span style="font-size: 12.5px;">Save to: <b id="lblExportDir">…</b></span>
                         <button class="btn-outline-green" id="btnChooseExportDir">📂 Change folder</button>
                     </div>
                     <div style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center;">
                         <button class="btn-outline-green" id="btnConvAddFiles">📁 Add files</button>
+                        <button class="btn-outline-green" id="btnConvAddFolder">🗂 Add folder</button>
+                        <button class="btn-outline-green" id="btnConvClear">✖ Clear queue</button>
                         <span id="lblConvFiles" style="font-size: 12.5px; color: var(--text-muted);">No files</span>
                         <input type="file" id="fileConvInput" multiple style="display:none;" accept="video/*,audio/*,.mkv,.mp4,.webm,.mov,.mp3,.m4a,.wav,.flac,.ogg" />
+                        <input type="file" id="folderConvInput" multiple webkitdirectory style="display:none;" />
                     </div>
-                    <textarea id="txtConvLinks" rows="3" placeholder="Direct media links (https://…), one per line" style="width: 100%; box-sizing: border-box; margin-top: 10px;"></textarea>
+                    <textarea id="txtConvLinks" rows="3" placeholder="Media links (https://…, also YouTube), one per line" style="width: 100%; box-sizing: border-box; margin-top: 10px;"></textarea>
                     <div style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 10px;">
                         <select id="selConvOutput">
-                            <option value="mp3">Processed audio (MP3, 320 kbps)</option>
+                            <option value="mp3">Processed audio (MP3)</option>
                             <option value="audio">Processed audio (WAV, lossless)</option>
                             <option value="mp4">Processed video (MP4, recorded in real time) + MP3</option>
                             <option value="video">Processed video (WebM, recorded in real time) + WAV</option>
+                        </select>
+                        <select id="selConvQuality" title="MP3 bit rate, or WAV bit depth"></select>
+                        <select id="selConvRate" title="Sample rate of the output (the configuration is applied at this rate)">
+                            <option value="0">Sample rate: as the source</option>
+                            <option value="44100">44.1 kHz</option>
+                            <option value="48000">48 kHz</option>
+                            <option value="88200">88.2 kHz (WAV)</option>
+                            <option value="96000">96 kHz (WAV)</option>
+                            <option value="192000">192 kHz (WAV)</option>
                         </select>
                         <button class="btn-outline-green" id="btnConvStart">▶ Convert</button>
                         <button class="btn-outline-green" id="btnConvCheckWm" title="The watermark is inaudible and hidden under the music (it does not show in an editor's spectrogram): this checks for it">🔎 Check a file for the watermark</button>
@@ -1567,11 +1579,36 @@
             document.getElementById('cardConverter').addEventListener('mouseenter', showExportDir, { once: true });
             const lbl = document.getElementById('lblConvStatus');
             document.getElementById('btnConvAddFiles').addEventListener('click', () => document.getElementById('fileConvInput').click());
-            document.getElementById('fileConvInput').addEventListener('change', (e) => {
-                convFiles = Array.from(e.target.files || []);
-                document.getElementById('lblConvFiles').innerText = convFiles.length ? convFiles.map(f => f.name).join(', ') : 'No files';
-                e.target.value = '';
-            });
+            const MEDIA_EXT = /\.(mp3|m4a|aac|wav|flac|ogg|oga|opus|wma|aiff?|mp4|m4v|mkv|webm|mov|avi|3gp)$/i;
+            function showQueue() {
+                const n = convFiles.length;
+                document.getElementById('lblConvFiles').innerText = !n ? 'No files'
+                    : n <= 4 ? convFiles.map(f => f.name).join(', ') : `${n} files (${convFiles.slice(0, 3).map(f => f.name).join(', ')}, …)`;
+            }
+            function addToQueue(list) {
+                // Added to the queue (not replacing it); the same file is not added twice.
+                const have = new Set(convFiles.map(f => (f.webkitRelativePath || f.name) + '|' + f.size));
+                for (const f of list) {
+                    const key = (f.webkitRelativePath || f.name) + '|' + f.size;
+                    if (MEDIA_EXT.test(f.name) && !have.has(key)) { convFiles.push(f); have.add(key); }
+                }
+                showQueue();
+            }
+            document.getElementById('fileConvInput').addEventListener('change', (e) => { addToQueue(Array.from(e.target.files || [])); e.target.value = ''; });
+            document.getElementById('btnConvAddFolder').addEventListener('click', () => document.getElementById('folderConvInput').click());
+            document.getElementById('folderConvInput').addEventListener('change', (e) => { addToQueue(Array.from(e.target.files || [])); e.target.value = ''; });
+            document.getElementById('btnConvClear').addEventListener('click', () => { convFiles = []; document.getElementById('txtConvLinks').value = ''; showQueue(); lbl.innerText = ''; });
+            const qSel = document.getElementById('selConvQuality'), outSel = document.getElementById('selConvOutput');
+            function fillQuality() {
+                const mp3 = outSel.value === 'mp3' || outSel.value === 'mp4';
+                const opts = mp3 ? [['320', 'MP3 320 kbps'], ['256', 'MP3 256 kbps'], ['224', 'MP3 224 kbps'], ['192', 'MP3 192 kbps'], ['160', 'MP3 160 kbps'], ['128', 'MP3 128 kbps'], ['96', 'MP3 96 kbps']]
+                                 : [['32', 'WAV 32-bit float'], ['24', 'WAV 24-bit'], ['16', 'WAV 16-bit']];
+                qSel.innerHTML = opts.map(([v, t]) => `<option value="${v}">${t}</option>`).join('');
+                for (const o of document.getElementById('selConvRate').options) if (+o.value > 48000) o.disabled = mp3;
+                if (mp3 && +document.getElementById('selConvRate').value > 48000) document.getElementById('selConvRate').value = '48000';
+            }
+            outSel.addEventListener('change', fillQuality);
+            fillQuality();
             document.getElementById('btnConvStart').addEventListener('click', async (e) => {
                 const btn = e.currentTarget;
                 const links = document.getElementById('txtConvLinks').value.split(/\s+/).map(x => x.trim()).filter(Boolean);
@@ -1582,6 +1619,8 @@
                 const out = document.getElementById('selConvOutput').value;
                 const video = out === 'mp4' || out === 'video';
                 const format = (out === 'mp3' || out === 'mp4') ? 'mp3' : 'wav';
+                const q = parseInt(qSel.value) || 0, rate = parseInt(document.getElementById('selConvRate').value) || 0;
+                const opts = { format, bitrate: format === 'mp3' ? q : null, bits: format === 'wav' ? q : null, sampleRate: rate || null };
                 btn.disabled = true;
                 const results = [];
                 const show = (cur) => { lbl.innerText = results.join('\n') + (cur ? (results.length ? '\n' : '') + cur : ''); };
@@ -1591,10 +1630,13 @@
                     try {
                         show(head + '⏳ processing (configuration + watermark)…');
                         const r = j.file
-                            ? await invokeCmd('export_processed_media', { name: j.file.name, dataB64: bytesToB64(await j.file.arrayBuffer()), wantAudio: video, format })
-                            : await invokeCmd('export_processed_media', { name: 'link', url: j.url, wantAudio: video, format });
+                            ? await invokeCmd('export_processed_media', { name: j.file.name, dataB64: bytesToB64(await j.file.arrayBuffer()), wantAudio: video, ...opts })
+                            : await invokeCmd('export_processed_media', { name: 'link', url: j.url, wantAudio: video, ...opts });
                         let line = head + '✔ audio: ' + r.path + ' (' + r.summary + ')';
-                        if (video) {
+                        const isYt = j.url && /(youtube\.com|youtu\.be|youtube-nocookie\.com)\//i.test(j.url);
+                        if (video && isYt) {
+                            line += '\n    ✖ video: YouTube pictures cannot be recorded here; use the Screen recorder for the video (the sound above is processed).';
+                        } else if (video) {
                             try { line += '\n    ✔ video: ' + await recordProcessedVideo(j.file || null, j.url || null, r, (t) => show(head + t), out === 'mp4'); }
                             catch (err) { line += '\n    ✖ video: ' + (err && err.message ? err.message : err); }
                         }
@@ -1798,6 +1840,15 @@
             vid.addEventListener('ended', () => { mediaBusy = false; reportPlaying(); });
             vid.addEventListener('error', () => {
                 detachDivioraSound();
+                const ytId = mediaUrl && youTubeId(mediaUrl);
+                if (ytId && /googlevideo\.com/.test(vid.getAttribute('src') || '')) {
+                    // The phone refused YouTube's picture stream: its own player instead.
+                    vid.removeAttribute('src'); vid.load(); vid.style.display = 'none';
+                    yt.src = 'https://www.youtube-nocookie.com/embed/' + encodeURIComponent(ytId) + '?autoplay=1&rel=0';
+                    ytBox.style.display = 'block';
+                    document.getElementById('lblMediaProcessing').innerText = "⚠ The picture could not be loaded here: playing in YouTube's own player (sound not processed).";
+                    return;
+                }
                 if (vid.getAttribute('src')) document.getElementById('lblMediaProcessing').innerText = "✖ This cannot be played here: the link is a web page, not a video / audio file (or the format is not supported). YouTube and Instagram links play in their own player; for other sites use a direct link to the media file (…/video.mp4).";
             });
             document.getElementById('btnPlayUrl').addEventListener('click', async () => {
@@ -1817,6 +1868,32 @@
                     return;
                 }
                 const id = youTubeId(u);
+                if (id && /^[A-Za-z0-9_-]{6,20}$/.test(id) && isMobileUi()) {
+                    // Phones: YouTube's own streams; picture muted here, sound through Diviora.
+                    await stopAudioPlayer();
+                    const lp = document.getElementById('lblMediaProcessing');
+                    lp.style.color = 'var(--text-muted)';
+                    lp.innerText = '⏳ Opening the YouTube video…';
+                    const timer = setInterval(async () => {
+                        try { const [d, t] = await invokeCmd('youtube_progress');
+                              if (d > 0) lp.innerText = t > 0 ? `⏳ Loading the sound… ${Math.round(d * 100 / t)}%` : `⏳ Loading the sound… ${(d / 1048576).toFixed(1)} MB`; } catch (e) {}
+                    }, 500);
+                    try {
+                        const r = await invokeCmd('youtube_open', { url: u });
+                        clearInterval(timer);
+                        if (mediaUrl !== u) return; // another link was opened meanwhile
+                        lp.innerText = '';
+                        viaDiviora = true; vid.muted = true;
+                        vid.src = r.video_url; vid.style.display = 'block';
+                        try { await vid.play(); } catch (e) {}
+                        showProcessing();
+                        return;
+                    } catch (e) {
+                        clearInterval(timer);
+                        if (mediaUrl !== u) return;
+                        lp.innerText = '⚠ ' + e + ' Playing in YouTube\'s own player instead (sound not processed).';
+                    }
+                }
                 if (id && /^[A-Za-z0-9_-]{6,20}$/.test(id)) {
                     await stopAudioPlayer();
                     yt.src = 'https://www.youtube-nocookie.com/embed/' + encodeURIComponent(id) + '?autoplay=1&rel=0';

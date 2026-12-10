@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased — YouTube through Diviora on phones, converter queue and quality
+
+- Phone player: YouTube links play through the Diviora player (configuration + watermark). The app reads the video's streams from YouTube's own player service (own code, no GPL), loads the sound (AAC) and plays the picture muted in step with it. If YouTube refuses, the link falls back to YouTube's embedded player (sound not processed) and says so. Only inside Diviora: not device-wide.
+- Converter: add whole folders, files are added to a queue (Clear queue empties it) and converted one after another; YouTube links give processed MP3 / WAV; choose MP3 bit rate (96–320 kbps), WAV bit depth (16 / 24-bit, 32-bit float) and the output sample rate (44.1–192 kHz; MP3 up to 48 kHz). The configuration is applied at the output rate.
+
 ## Unreleased — clip watermark mixed whole
 
 - A predesigned watermark clip is now mixed in whole and unchanged (peak at the Amplitude), once at the start of every interval (interval 0 = looped continuously), so a spectral picture in it shows in a spectrogram as designed. Before, it was chopped by the tone's on/off code. Detection follows the same mixing.
