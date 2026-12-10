@@ -160,7 +160,7 @@ jobs:
           Remove-ItemProperty HKLM:\SOFTWARE\EqualizerAPO -Name ConfigPath, InstallPath
 
   android:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
 
@@ -257,7 +257,7 @@ jobs:
   publish-test-build:
     needs: [ build-and-test, android ]
     if: github.event_name == 'push'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     # One publish at a time, never cancelled half-way (a cancelled publish leaves a draft).
     concurrency:
       group: publish-test-build
