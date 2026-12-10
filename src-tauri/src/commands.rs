@@ -884,9 +884,7 @@ pub fn player_check() -> (Vec<String>, bool) {
         wm_ok = d.found;
         out.push(format!("Watermark in the player's output: {} (score {:.2}).", if d.found { "FOUND" } else { "not found" }, d.score));
     }
-    if cfg!(target_os = "android") {
-        out.push(format!("Headroom: the player plays {:.0} dB below full scale, with or without the configuration, so its boost is heard (as on the PC) instead of being cut off at full scale. Raise the phone volume a little to compensate.", crate::playback::processed::PHONE_HEADROOM_DB));
-    }
+    out.push("Peak limiter: the configuration's boost is kept in full; only peaks that would go over full scale are turned down smoothly (no cut-off, no distortion).".into());
     if !audible {
         out.push("✖ The player's output is the same as its input: this configuration makes no audible change on this phone.".into());
     }
@@ -1397,6 +1395,86 @@ pub fn pause_playback(paused: bool, manager: State<'_, Arc<Mutex<PlaybackManager
     Ok(paused)
 }
 
+// ---- Phone video & link player: the picture plays muted in the page, its sound through the
+// Diviora player (configuration + watermark), kept in step with the picture. -----------------
+
+fn media_cache_file(name: &str) -> PathBuf {
+    let ext = std::path::Path::new(name).extension().map(|e| e.to_string_lossy().to_lowercase())
+        .filter(|e| e.len() <= 5 && e.chars().all(|c| c.is_ascii_alphanumeric())).unwrap_or_else(|| "media".into());
+    diviora_client::state::client_dir().join("media_cache").join(format!("current.{}", ext))
+}
+static MEDIA_CACHED: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+/// A video / audio file opened in the player, copied piece by piece into the app's own
+/// storage (replacing the previous one), so the Diviora player can read its sound.
+#[tauri::command]
+pub fn media_cache_append(name: String, data_b64: String, first: bool) -> Result<String, String> {
+    require_access()?;
+    let path = media_cache_file(&name);
+    let bytes = diviora_dsp::watermark::base64_decode(&data_b64).ok_or("The file could not be transferred.")?;
+    if first {
+        if let Some(d) = path.parent() {
+            let _ = fs::remove_dir_all(d);
+            fs::create_dir_all(d).map_err(|e| e.to_string())?;
+        }
+        fs::write(&path, &bytes).map_err(|e| e.to_string())?;
+        *MEDIA_CACHED.lock().unwrap() = Some(path.clone());
+    } else {
+        if MEDIA_CACHED.lock().unwrap().as_ref() != Some(&path) { return Err("Unknown file.".into()); }
+        use std::io::Write;
+        fs::OpenOptions::new().append(true).open(&path).and_then(|mut f| f.write_all(&bytes)).map_err(|e| e.to_string())?;
+    }
+    Ok(path.display().to_string())
+}
+
+/// A direct media link: downloaded once into the app's own storage for the Diviora player.
+#[tauri::command]
+pub async fn media_cache_download(url: String) -> Result<String, String> {
+    require_access()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let u = url.trim().to_string();
+        if !u.to_lowercase().starts_with("https://") { return Err("Only https:// links.".to_string()); }
+        let bytes = diviora_client::server::get_bytes(&u, 500 * 1024 * 1024)?;
+        let name = u.split('?').next().unwrap_or("").rsplit('/').next().unwrap_or("media").to_string();
+        let path = media_cache_file(&name);
+        if let Some(d) = path.parent() {
+            let _ = fs::remove_dir_all(d);
+            fs::create_dir_all(d).map_err(|e| e.to_string())?;
+        }
+        fs::write(&path, &bytes).map_err(|e| e.to_string())?;
+        *MEDIA_CACHED.lock().unwrap() = Some(path.clone());
+        Ok(path.display().to_string())
+    }).await.map_err(|e| e.to_string())?
+}
+
+/// The video's sound in the Diviora player: "play" (from `at` seconds), "pause", "resume",
+/// "stop". Returns the player position in seconds.
+#[tauri::command]
+pub fn video_audio(action: String, at: Option<f64>, manager: State<'_, Arc<Mutex<PlaybackManager>>>) -> Result<f64, String> {
+    require_access()?;
+    let mgr = manager.inner().lock().unwrap();
+    match action.as_str() {
+        "play" => {
+            let path = MEDIA_CACHED.lock().unwrap().clone().ok_or("No video opened.")?;
+            let process = live_player_config();
+            mgr.play_file_at(path.display().to_string(), process, "in-app processing (video)", at.unwrap_or(0.0))?;
+        }
+        "pause" => mgr.set_paused(true),
+        "resume" => mgr.set_paused(false),
+        "stop" => mgr.stop(),
+        _ => return Err("unknown action".into()),
+    }
+    Ok(mgr.position_secs())
+}
+
+/// Position of the video's sound in the Diviora player (seconds) and whether it still plays.
+#[tauri::command]
+pub fn video_audio_position(manager: State<'_, Arc<Mutex<PlaybackManager>>>) -> serde_json::Value {
+    let mgr = manager.inner().lock().unwrap();
+    let playing = matches!(*mgr.status.lock().unwrap(), PlaybackStatus::Playing(_));
+    serde_json::json!({ "position": mgr.position_secs(), "playing": playing, "paused": mgr.is_paused() })
+}
+
 #[tauri::command]
 pub fn trigger_hardware_audio_playback(start: bool, _handle: AppHandle, manager: State<'_, Arc<Mutex<PlaybackManager>>>) -> Result<String, String> {
     if start {
@@ -1755,18 +1833,9 @@ pub async fn export_processed_media(name: String, data_b64: Option<String>, url:
         // the configuration and watermark in its sound: it is not processed a second time.
         let already = recorded.unwrap_or(false) && system_engine_handles_output();
         let payload = if already { String::new() } else { effective_config().unwrap_or_default() };
-        // A boost on music that is already at full scale would be cut off (distortion): then
-        // process again with 6 dB of headroom, as the Windows volume gives on the PC.
-        let at_full = |v: &[f32]| v.iter().filter(|x| x.abs() >= 0.999).count();
-        let mut samples = original.clone();
-        let stages = diviora_dsp::analysis::process_file_samples(&payload, &mut samples, sr, ch as usize);
-        let mut headroom = false;
-        if at_full(&samples) > at_full(&original) + samples.len() / 10_000 {
-            samples = original.iter().map(|x| x * 0.5).collect();
-            diviora_dsp::analysis::process_file_samples(&payload, &mut samples, sr, ch as usize);
-            headroom = true;
-        }
-        drop(original);
+        // Boosts are kept: a look-ahead peak limiter turns only the peaks down (no cut-off).
+        let mut samples = original;
+        let stages = diviora_dsp::analysis::process_file_samples_limited(&payload, &mut samples, sr, ch as usize);
         let mp3 = format.as_deref().map(|f| f.eq_ignore_ascii_case("mp3")).unwrap_or(false);
         let mut wm_note = String::new();
         let out = if mp3 {
@@ -1782,6 +1851,14 @@ pub async fn export_processed_media(name: String, data_b64: Option<String>, url:
             }
             save_export(&format!("{}_DIVIORA_PROCESSED.mp3", safe_stem(&label)), &bytes)?
         } else {
+            if let Some(w) = diviora_dsp::eqapo::parse(&payload, None).stages.into_iter().find_map(|(_, s)| match s {
+                diviora_dsp::eqapo::Stage::Watermark(w) => Some(w), _ => None }) {
+                let c = (ch as usize).max(1);
+                let mono: Vec<f32> = samples.chunks(c).map(|f| f.iter().sum::<f32>() / c as f32).collect();
+                let d = diviora_dsp::watermark::detect_spec(&mono, sr, &w);
+                wm_note = if d.found { format!(", watermark verified in the file (score {:.2})", d.score) }
+                          else { format!(", ✖ watermark not detected in the file (score {:.2}; the clip may be too short or too quiet)", d.score) };
+            }
             let wav = diviora_dsp::analysis::wav_f32(&samples, sr, ch);
             save_export(&format!("{}_DIVIORA_PROCESSED.wav", safe_stem(&label)), &wav)?
         };
@@ -1791,7 +1868,7 @@ pub async fn export_processed_media(name: String, data_b64: Option<String>, url:
             "summary": format!("{}{}{}{}, {:.1} s, {} Hz, {} ch",
                 if already { "recorded through the Diviora engine in Windows audio (configuration and watermark already in the sound)".to_string() } else { format!("{} stage(s) applied", stages) },
                 if payload.contains("DivioraWatermark:") { ", watermark embedded" } else { "" }, wm_note,
-                if headroom { ", 6 dB headroom so the boost is not cut off" } else { "" },
+                if stages > 0 { ", peak-limited (boost kept)" } else { "" },
                 samples.len() as f64 / (sr as f64 * ch as f64), sr, ch),
             "audio_wav_b64": audio,
             "stem": safe_stem(&label),
@@ -2162,7 +2239,7 @@ pub fn media_processing_status() -> serde_json::Value {
     } else if cfg!(windows) {
         "⚠ The Diviora engine is not running on the current speakers, so video sound is played unprocessed. Install / repair the engine (developer panel) or switch to the speakers it is attached to."
     } else {
-        "ℹ On phones only the audio player above applies the configuration and watermark; video and web sound is played unprocessed."
+        "🔊 Phone: video files and direct media links play their sound through Diviora (configuration + watermark). YouTube / Instagram play inside their own embedded player, which no app can process on a phone: for a processed copy use the phone's screen recorder, then the Converter."
     };
     // Consumers never see what is applied (configuration, watermark): only the flag for the dot.
     serde_json::json!({ "processed": engine, "text": if is_developer() { text } else { "" } })
@@ -2304,6 +2381,27 @@ pub fn perform_real_watermark_fft_audit(manager: State<'_, Arc<Mutex<PlaybackMan
 }
 
 /// Watermark detection on any audio file.
+/// Developer: is the watermark in this file (chosen in the panel, sent as base64)?
+#[tauri::command]
+pub async fn verify_watermark_bytes(name: String, data_b64: String) -> Result<String, String> {
+    require_developer()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let bytes = diviora_dsp::watermark::base64_decode(&data_b64).ok_or("The file could not be transferred.")?;
+        let (samples, sr, ch) = decode_media_bytes(bytes)?;
+        let c = (ch as usize).max(1);
+        let mono: Vec<f32> = samples.chunks(c).map(|f| f.iter().sum::<f32>() / c as f32).collect();
+        let spec = watermark_state().lock().unwrap().spec.clone();
+        let d = diviora_dsp::watermark::detect_spec(&mono, sr, &spec);
+        let secs = mono.len() as f64 / sr.max(1) as f64;
+        Ok(if d.found {
+            format!("✔ {}: watermark \"{}\" FOUND (score {:.2}, {:.0} s checked).", name, spec.id, d.score, secs)
+        } else {
+            format!("✖ {}: watermark \"{}\" not found (score {:.2}, {:.0} s checked).{}", name, spec.id, d.score, secs,
+                if secs < spec.interval_s.max(2.0) { " The file is shorter than one watermark interval." } else { "" })
+        })
+    }).await.map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 pub fn verify_watermark_in_file(path: String) -> Result<serde_json::Value, String> {
     require_developer()?;

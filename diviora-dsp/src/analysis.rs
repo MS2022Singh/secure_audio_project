@@ -160,6 +160,20 @@ pub fn process_file_samples(text: &str, samples: &mut [f32], sample_rate: u32, c
     stages.len()
 }
 
+/// Like `process_file_samples`, but boosts are kept: no hard clip at full scale, a look-ahead
+/// peak limiter turns only the peaks down (for exported files).
+pub fn process_file_samples_limited(text: &str, samples: &mut [f32], sample_rate: u32, channels: usize) -> usize {
+    let ctx = eqapo::Context { sample_rate, channels, ..Default::default() };
+    let cfg = eqapo::parse_with(text, None, &ctx);
+    let stages = cfg.stages_for_all_devices();
+    if channels <= 8 {
+        let mut engine = Engine::compile(&stages, sample_rate, channels.clamp(1, 8), 0).without_safety_clip();
+        engine.process_interleaved(samples);
+        crate::limiter::Limiter::new(sample_rate, channels.max(1), 0.977).process_buffer(samples);
+    }
+    stages.len()
+}
+
 /// 32-bit float WAV file bytes.
 pub fn wav_f32(samples: &[f32], sample_rate: u32, channels: u16) -> Vec<u8> {
     let data_len = (samples.len() * 4) as u32;

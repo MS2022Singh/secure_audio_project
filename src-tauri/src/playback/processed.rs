@@ -19,14 +19,6 @@ pub struct ProcessedSource<S: Source<Item = f32>> {
     live: Option<Live>,
 }
 
-/// Phones: the player always plays 6 dB below full scale (with or without a configuration), so
-/// a configuration's boost is heard as on the PC (where the Windows volume after Diviora gives
-/// this room) instead of being cut off at full scale. Raise the phone volume to compensate.
-pub const PHONE_HEADROOM_DB: f32 = 6.0;
-fn pre_gain() -> f32 {
-    if cfg!(target_os = "android") { 10f32.powf(-PHONE_HEADROOM_DB / 20.0) } else { 1.0 }
-}
-
 /// Phone plans, measured once per configuration / sample rate / channel count.
 fn cached_plan(text: &str, sr: u32, ch: usize) -> diviora_dsp::portable::PortablePlan {
     use std::hash::{Hash, Hasher};
@@ -57,7 +49,7 @@ struct Built {
 }
 
 /// Empty text = pass-through.
-fn build(config_text: &str, sr: u32, channels: usize, device: &str) -> Built {
+fn build(config_text: &str, sr: u32, channels: usize, device: &str, limited: bool) -> Built {
     // Builds with the developer's public key play only configurations the developer signed.
     let signed_ok = !config_text.trim().is_empty() && diviora_dsp::signing::allowed(config_text);
     let (stages, proc_channels) = if !signed_ok {
@@ -81,8 +73,13 @@ fn build(config_text: &str, sr: u32, channels: usize, device: &str) -> Built {
     } else {
         (stages, Vec::new())
     };
-    let engine = diviora_dsp::Engine::compile(&main, sr, proc_channels, 0);
-    let post = (!post.is_empty()).then(|| diviora_dsp::Engine::compile(&post, sr, channels, 0));
+    let mut engine = diviora_dsp::Engine::compile(&main, sr, proc_channels, 0);
+    let mut post = (!post.is_empty()).then(|| diviora_dsp::Engine::compile(&post, sr, channels, 0));
+    if limited {
+        // A peak limiter follows: keep boosts above full scale for it.
+        engine = engine.without_safety_clip();
+        post = post.map(|p| p.without_safety_clip());
+    }
     Built { engine, post, proc_channels }
 }
 
@@ -107,6 +104,8 @@ struct Live {
     slot: std::sync::Arc<std::sync::Mutex<Option<Built>>>,
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
     countdown: usize,
+    /// Keeps a configuration's boost audible: only peaks above full scale are turned down.
+    limiter: diviora_dsp::limiter::Limiter,
 }
 
 impl Drop for Live {
@@ -116,7 +115,7 @@ impl Drop for Live {
 impl<S: Source<Item = f32>> ProcessedSource<S> {
     pub fn new(inner: S, config_text: &str) -> Self {
         let channels = (inner.channels() as usize).clamp(1, diviora_dsp::eqapo::MAX_CHANNELS);
-        let b = build(config_text, inner.sample_rate(), channels, &crate::playback::manager::default_output_name());
+        let b = build(config_text, inner.sample_rate(), channels, &crate::playback::manager::default_output_name(), false);
         ProcessedSource {
             inner, engine: b.engine, post: b.post, channels, proc_channels: b.proc_channels,
             work: [0.0; diviora_dsp::eqapo::MAX_CHANNELS],
@@ -131,7 +130,7 @@ impl<S: Source<Item = f32>> ProcessedSource<S> {
         // The speakers are looked up once here (on the playback thread), not in the watcher.
         let device = crate::playback::manager::default_output_name();
         let channels = (inner.channels() as usize).clamp(1, diviora_dsp::eqapo::MAX_CHANNELS);
-        let b = build(initial.as_deref().unwrap_or(""), inner.sample_rate(), channels, &device);
+        let b = build(initial.as_deref().unwrap_or(""), inner.sample_rate(), channels, &device, true);
         let mut me = ProcessedSource {
             inner, engine: b.engine, post: b.post, channels, proc_channels: b.proc_channels,
             work: [0.0; diviora_dsp::eqapo::MAX_CHANNELS],
@@ -151,12 +150,13 @@ impl<S: Source<Item = f32>> ProcessedSource<S> {
                 let h = text_hash(&now);
                 if h != last {
                     last = h;
-                    let b = build(now.as_deref().unwrap_or(""), sr, channels, &device);
+                    let b = build(now.as_deref().unwrap_or(""), sr, channels, &device, true);
                     *slot2.lock().unwrap() = Some(b);
                 }
             }
         });
-        me.live = Some(Live { slot, stop, countdown: 0 });
+        let limiter = diviora_dsp::limiter::Limiter::new(sr, channels, 0.977);
+        me.live = Some(Live { slot, stop, countdown: 0, limiter });
         me
     }
 
@@ -188,10 +188,6 @@ impl<S: Source<Item = f32>> Iterator for ProcessedSource<S> {
             }
             if n == 0 { return None; }
             self.take_update();
-            if self.live.is_some() {
-                let g = pre_gain();
-                if g != 1.0 { self.frame[..n].iter_mut().for_each(|x| *x *= g); }
-            }
             if n == self.channels {
                 if self.proc_channels > self.channels {
                     // Stereo into the front pair of a 7.1 stream (as Windows does), process,
@@ -207,6 +203,7 @@ impl<S: Source<Item = f32>> Iterator for ProcessedSource<S> {
                 } else {
                     self.engine.process_frame(&mut self.frame[..n]);
                 }
+                if let Some(l) = self.live.as_mut() { l.limiter.process_frame(&mut self.frame[..n]); }
             }
             self.len = n;
             self.pos = 0;

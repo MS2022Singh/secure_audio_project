@@ -14,6 +14,7 @@ pub mod ffi;
 pub mod portable;
 pub mod embedded;
 pub mod signing;
+pub mod limiter;
 pub mod watermark;
 pub mod wav;
 pub mod conv;

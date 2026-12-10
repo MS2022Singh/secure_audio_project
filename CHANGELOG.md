@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased — phone video sound processed, peak limiter, watermark checks
+
+- Phone Video & URL player: video files and direct media links now play their sound through the Diviora player (configuration + watermark) while the picture plays muted, kept in step (seek, pause, buffering). MP4 / M4A / MOV sound (AAC) is decoded by a streaming decoder, so the audio player also plays M4A.
+- Instagram links (reel / post / tv) play in Instagram's embedded player, like YouTube. Embedded players cannot be processed on a phone; on a PC the Diviora engine in Windows audio processes them.
+- Peak limiter instead of 6 dB headroom: the phone player and exported files keep the configuration's full boost; only peaks that would go over full scale are turned down smoothly (no cut-off, no distortion). Unprocessed playback is no longer 6 dB quieter.
+- Every export reports whether the watermark is in the file (WAV and MP3); Converter → "Check a file for the watermark" checks any file. Recorded video sound uses 320 kbps.
+
 ## Unreleased — download folder
 
 - Developer downloads (converter, recordings, reports, DLLs) go to a folder the developer chooses (Converter → Change folder; remembered). Default: Desktop.

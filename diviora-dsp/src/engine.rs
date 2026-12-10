@@ -146,6 +146,9 @@ pub struct Engine {
     sample_rate: u32,
     stages: Vec<CStage>,
     pub revision: u64,
+    /// Hard clip at full scale after the stages (on by default; off when a peak limiter
+    /// follows, so boosts are kept and only the peaks are limited).
+    safety_clip: bool,
 }
 
 /// Highest channel index a stage refers to, plus one.
@@ -182,7 +185,7 @@ impl Engine {
     /// A pass-through engine.
     pub fn bypass(sample_rate: u32, channels: usize) -> Engine {
         let channels = channels.clamp(1, MAX_CHANNELS);
-        Engine { channels, width: channels, work: [0.0; MAX_CHANNELS], sample_rate, stages: Vec::new(), revision: 0 }
+        Engine { channels, width: channels, work: [0.0; MAX_CHANNELS], sample_rate, stages: Vec::new(), revision: 0, safety_clip: true }
     }
 
     pub fn compile(stages: &[Stage], sample_rate: u32, stream_channels: usize, revision: u64) -> Engine {
@@ -253,7 +256,7 @@ impl Engine {
                 }
             }
         }
-        Engine { channels: stream_channels, width: channels, work: [0.0; MAX_CHANNELS], sample_rate, stages: out, revision }
+        Engine { channels: stream_channels, width: channels, work: [0.0; MAX_CHANNELS], sample_rate, stages: out, revision, safety_clip: true }
     }
 
     pub fn channels(&self) -> usize { self.channels }
@@ -266,6 +269,12 @@ impl Engine {
     }
 
     /// Process interleaved samples in place. `buf.len()` must be a multiple of `channels()`.
+    /// For use before a `Limiter`: keep levels above full scale instead of cutting them.
+    pub fn without_safety_clip(mut self) -> Engine {
+        self.safety_clip = false;
+        self
+    }
+
     pub fn process_interleaved(&mut self, buf: &mut [f32]) {
         let n = self.channels;
         if self.stages.is_empty() {
@@ -288,9 +297,16 @@ impl Engine {
             Self::run(&mut self.stages, &mut self.work[..self.width], n);
             frame[..n].copy_from_slice(&self.work[..n]);
         }
-        // Hard safety clip so positive EQ gain can never wrap or blow speakers.
-        for s in frame[..n].iter_mut() {
-            *s = if s.is_finite() { s.clamp(-1.0, 1.0) } else { 0.0 };
+        // Hard safety clip so positive EQ gain can never wrap or blow speakers (unless a peak
+        // limiter follows: then only non-finite values are removed).
+        if self.safety_clip {
+            for s in frame[..n].iter_mut() {
+                *s = if s.is_finite() { s.clamp(-1.0, 1.0) } else { 0.0 };
+            }
+        } else {
+            for s in frame[..n].iter_mut() {
+                *s = if s.is_finite() { s.clamp(-64.0, 64.0) } else { 0.0 };
+            }
         }
     }
 

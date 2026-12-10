@@ -426,6 +426,8 @@
                             <option value="video">Processed video (WebM, recorded in real time) + WAV</option>
                         </select>
                         <button class="btn-outline-green" id="btnConvStart">▶ Convert</button>
+                        <button class="btn-outline-green" id="btnConvCheckWm" title="The watermark is inaudible and hidden under the music (it does not show in an editor's spectrogram): this checks for it">🔎 Check a file for the watermark</button>
+                        <input type="file" id="fileWmCheck" style="display:none;" accept="video/*,audio/*,.mkv,.mp4,.webm,.mov,.mp3,.m4a,.wav,.flac,.ogg" />
                     </div>
                     <div id="lblConvStatus" style="font-size: 12.5px; color: var(--text-muted); margin-top: 10px; white-space: pre-wrap;"></div>
                     <h4 style="margin: 18px 0 6px 0;">⏺ Screen recorder (like OBS)</h4>
@@ -1517,7 +1519,7 @@
                     if (!vtrack) throw new Error('no picture in this file: use Download processed audio');
                     const stream = new MediaStream([vtrack, ...dest.stream.getAudioTracks()]);
                     const { mime, ext } = pickVideoMime(!!preferMp4);
-                    const rec = new MediaRecorder(stream, mime ? { mimeType: mime, videoBitsPerSecond: 4000000 } : {});
+                    const rec = new MediaRecorder(stream, mime ? { mimeType: mime, videoBitsPerSecond: 4000000, audioBitsPerSecond: 320000 } : {});
                     const chunks = [];
                     rec.ondataavailable = (ev) => { if (ev.data && ev.data.size) chunks.push(ev.data); };
                     const done = new Promise(ok => { rec.onstop = ok; });
@@ -1552,6 +1554,15 @@
                 catch (err) { alert("Folder: " + err); }
             });
             document.getElementById('btnConvStart').addEventListener('focus', showExportDir);
+            document.getElementById('btnConvCheckWm').addEventListener('click', () => document.getElementById('fileWmCheck').click());
+            document.getElementById('fileWmCheck').addEventListener('change', async (e) => {
+                const f = e.target.files && e.target.files[0];
+                e.target.value = '';
+                if (!f) return;
+                lbl.innerText = '⏳ Checking ' + f.name + ' for the watermark…';
+                try { lbl.innerText = await invokeCmd('verify_watermark_bytes', { name: f.name, dataB64: bytesToB64(await f.arrayBuffer()) }); }
+                catch (err) { lbl.innerText = '✖ ' + err; }
+            });
             window.addEventListener('DOMContentLoaded', () => setTimeout(showExportDir, 2500));
             document.getElementById('cardConverter').addEventListener('mouseenter', showExportDir, { once: true });
             const lbl = document.getElementById('lblConvStatus');
@@ -1617,7 +1628,7 @@
                     recStream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 30 }, audio: true, systemAudio: 'include', selfBrowserSurface: 'include' });
                     if (!recStream.getAudioTracks().length) recLbl.innerText = "⚠ No sound is being recorded: in the picker, tick \"Share system audio\" (or \"Share tab audio\").";
                     recPick = pickVideoMime(true);
-                    rec = new MediaRecorder(recStream, recPick.mime ? { mimeType: recPick.mime, videoBitsPerSecond: 6000000 } : {});
+                    rec = new MediaRecorder(recStream, recPick.mime ? { mimeType: recPick.mime, videoBitsPerSecond: 6000000, audioBitsPerSecond: 320000 } : {});
                     recStem = 'Recording ' + new Date().toISOString().slice(0, 19).replace(/[T:]/g, '-');
                     recPath = ''; recFirst = true; recError = '';
                     // Each second's piece goes to the file on disk right away, in order.
@@ -1690,6 +1701,7 @@
                 setPlayerLabel("Playback Stopped", 'var(--text-muted)');
             }
             function closeMedia() {
+                detachDivioraSound();
                 vid.pause(); vid.removeAttribute('src'); vid.load(); vid.style.display = 'none';
                 yt.src = 'about:blank'; ytBox.style.display = 'none';
                 mediaBusy = false; reportPlaying();
@@ -1708,9 +1720,64 @@
                 } catch (e) {}
                 return null;
             }
+            // Phones: the picture plays muted here and its sound goes through the Diviora player
+            // (configuration + watermark), kept in step with the picture.
+            let viaDiviora = false, syncTimer = null, selfSeek = false;
+            const isMobileUi = () => document.body.classList.contains('mobile');
+            async function prepareDivioraSound(file, url) {
+                const lp = document.getElementById('lblMediaProcessing');
+                try {
+                    if (file) {
+                        const CH = 4 * 1024 * 1024;
+                        for (let off = 0, first = true; off < file.size; off += CH, first = false) {
+                            lp.innerText = `⏳ Preparing the sound… ${Math.round(off * 100 / file.size)}%`;
+                            await invokeCmd('media_cache_append', { name: file.name, dataB64: bytesToB64(await file.slice(off, off + CH).arrayBuffer()), first });
+                        }
+                    } else {
+                        lp.innerText = '⏳ Preparing the sound (loading the link)…';
+                        await invokeCmd('media_cache_download', { url });
+                    }
+                    lp.innerText = '';
+                    return true;
+                } catch (e) { lp.innerText = '⚠ The sound plays unprocessed: ' + e; return false; }
+            }
+            function detachDivioraSound() {
+                if (!viaDiviora) return;
+                viaDiviora = false; vid.muted = false;
+                clearInterval(syncTimer); syncTimer = null;
+                invokeCmd('video_audio', { action: 'stop' }).catch(() => {});
+            }
+            vid.addEventListener('playing', () => {
+                if (!viaDiviora) return;
+                invokeCmd('video_audio', { action: 'play', at: vid.currentTime }).catch((e) => { document.getElementById('lblMediaProcessing').innerText = '⚠ ' + e; });
+                if (!syncTimer) syncTimer = setInterval(async () => {
+                    if (!viaDiviora || vid.paused) return;
+                    try {
+                        const p = await invokeCmd('video_audio_position');
+                        if (p.playing && !p.paused && Math.abs(p.position - vid.currentTime) > 0.3) { selfSeek = true; vid.currentTime = p.position; }
+                    } catch (e) {}
+                }, 1500);
+            });
+            const pauseSound = () => { if (viaDiviora) invokeCmd('video_audio', { action: 'pause' }).catch(() => {}); };
+            vid.addEventListener('pause', pauseSound);
+            vid.addEventListener('waiting', pauseSound);
+            vid.addEventListener('seeking', () => { if (viaDiviora && !selfSeek) pauseSound(); });
+            vid.addEventListener('seeked', () => { if (selfSeek) { selfSeek = false; } });
+            vid.addEventListener('ended', () => { if (viaDiviora) invokeCmd('video_audio', { action: 'stop' }).catch(() => {}); });
+            vid.addEventListener('volumechange', () => { if (viaDiviora && !vid.muted) vid.muted = true; });
+            vid.addEventListener('ratechange', () => {
+                if (viaDiviora && vid.playbackRate !== 1) {
+                    detachDivioraSound();
+                    document.getElementById('lblMediaProcessing').innerText = '⚠ At a speed other than 1× the sound plays unprocessed.';
+                }
+            });
             async function playVideoSrc(src) {
                 await stopAudioPlayer();
+                detachDivioraSound();
                 ytBox.style.display = 'none'; yt.src = 'about:blank';
+                if (isMobileUi() && await prepareDivioraSound(mediaFile, mediaFile ? null : src)) {
+                    viaDiviora = true; vid.muted = true;
+                }
                 vid.src = src; vid.style.display = 'block';
                 vid.volume = (parseInt(document.getElementById('rngVolume').value) || 100) / 100;
                 try { await vid.play(); } catch (e) {}
@@ -1730,13 +1797,25 @@
             vid.addEventListener('pause', () => { mediaBusy = false; reportPlaying(); });
             vid.addEventListener('ended', () => { mediaBusy = false; reportPlaying(); });
             vid.addEventListener('error', () => {
-                if (vid.getAttribute('src')) document.getElementById('lblMediaProcessing').innerText = "✖ This file or link cannot be played here (format not supported, or the link is not a direct media file).";
+                detachDivioraSound();
+                if (vid.getAttribute('src')) document.getElementById('lblMediaProcessing').innerText = "✖ This cannot be played here: the link is a web page, not a video / audio file (or the format is not supported). YouTube and Instagram links play in their own player; for other sites use a direct link to the media file (…/video.mp4).";
             });
             document.getElementById('btnPlayUrl').addEventListener('click', async () => {
                 const u = document.getElementById('txtMediaUrl').value.trim();
                 if (!/^https:\/\//i.test(u)) { alert("Paste a link that starts with https://"); return; }
                 closeMedia();
                 mediaFile = null; mediaUrl = u;
+                const ig = u.match(/^https:\/\/(?:www\.)?instagram\.com\/(reels?|p|tv)\/([A-Za-z0-9_-]{5,40})/i);
+                if (ig) {
+                    // Instagram's own embedded player (its sound cannot be reached by Diviora on a phone).
+                    await stopAudioPlayer();
+                    const kind = ig[1].toLowerCase().startsWith('reel') ? 'reel' : ig[1].toLowerCase();
+                    yt.src = 'https://www.instagram.com/' + kind + '/' + encodeURIComponent(ig[2]) + '/embed';
+                    ytBox.style.display = 'block';
+                    mediaBusy = true; reportPlaying();
+                    showProcessing();
+                    return;
+                }
                 const id = youTubeId(u);
                 if (id && /^[A-Za-z0-9_-]{6,20}$/.test(id)) {
                     await stopAudioPlayer();

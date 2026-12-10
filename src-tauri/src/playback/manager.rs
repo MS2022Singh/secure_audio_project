@@ -208,16 +208,12 @@ impl PlaybackManager {
             if !path.exists() {
                 return self.fail(format!("Audio file not found: {}", path_str));
             }
-            let mut head = [0u8; 12];
-            if let Ok(mut f) = File::open(path) {
-                use std::io::Read;
-                let _ = f.read(&mut head);
-            }
-            if &head[4..8] == b"ftyp" {
-                return self.fail("MP4 / M4A files play in the Video & URL player.".into());
-            }
+            let mp4 = crate::playback::symsource::is_mp4_file(&path_str);
             let file = File::open(path).map_err(|e| format!("Failed to open file: {}", e))?;
-            if let Err(e) = Decoder::new(BufReader::new(file)) {
+            if mp4 {
+                // MP4 / M4A / MOV sound (also the phone's video player): streamed by symphonia.
+                if let Err(e) = crate::playback::symsource::SymSource::open(&path_str, 0.0) { return self.fail(e); }
+            } else if let Err(e) = Decoder::new(BufReader::new(file)) {
                 return self.fail(format!("This audio format cannot be played ({}). Use WAV, MP3, FLAC or OGG.", e));
             }
         }
@@ -244,6 +240,12 @@ impl PlaybackManager {
                 let p = path_str.clone();
                 let playing = Arc::clone(&self.current_playing);
                 thread::spawn(move || {
+                    if crate::playback::symsource::is_mp4_file(&p) {
+                        if let Some(secs) = crate::playback::symsource::SymSource::duration(&p) {
+                            if *playing.lock().unwrap() == p { dur.store(secs.to_bits(), Ordering::Relaxed); }
+                        }
+                        return;
+                    }
                     let Ok(f) = File::open(&p) else { return };
                     let Ok(d) = Decoder::new(BufReader::new(f)) else { return };
                     let secs = match d.total_duration() {
@@ -289,13 +291,20 @@ impl PlaybackManager {
             let source: Box<dyn Source<Item = f32> + Send> = if tone {
                 Box::new(rodio::source::SineWave::new(440.0).amplify(0.2))
             } else {
-                let file = match File::open(&track_path) {
-                    Ok(f) => f,
-                    Err(e) => return fail(format!("Failed to open file: {}", e)),
-                };
-                let decoded = match Decoder::new(BufReader::new(file)) {
-                    Ok(d) => d.convert_samples::<f32>().skip_duration(Duration::from_secs_f64(start_at)),
-                    Err(e) => return fail(format!("Could not decode the file: {}", e)),
+                let decoded: Box<dyn Source<Item = f32> + Send> = if crate::playback::symsource::is_mp4_file(&track_path) {
+                    match crate::playback::symsource::SymSource::open(&track_path, start_at) {
+                        Ok(s) => Box::new(s),
+                        Err(e) => return fail(e),
+                    }
+                } else {
+                    let file = match File::open(&track_path) {
+                        Ok(f) => f,
+                        Err(e) => return fail(format!("Failed to open file: {}", e)),
+                    };
+                    match Decoder::new(BufReader::new(file)) {
+                        Ok(d) => Box::new(d.convert_samples::<f32>().skip_duration(Duration::from_secs_f64(start_at))),
+                        Err(e) => return fail(format!("Could not decode the file: {}", e)),
+                    }
                 };
                 if crate::playback::processed::live_available() {
                     // Follows configuration changes during the track (equalizer on/off etc.).
