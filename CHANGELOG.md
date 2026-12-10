@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased — one developer password for all devices
+
+- Builds take the developer password file from the private repository secret `DIVIORA_DEVELOPER_ACCESS` when it is set (a malformed value stops the build), so a password changed in the developer panel works on every device after the next update, without putting its hash in the public repository.
+
 ## Unreleased — phone video sound processed, peak limiter, watermark checks
 
 - Phone Video & URL player: video files and direct media links now play their sound through the Diviora player (configuration + watermark) while the picture plays muted, kept in step (seek, pause, buffering). MP4 / M4A / MOV sound (AAC) is decoded by a streaming decoder, so the audio player also plays M4A.

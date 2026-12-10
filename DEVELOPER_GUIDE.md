@@ -155,3 +155,15 @@ Developer panel → Converter → **Screen recorder**. Press *Start recording*, 
 ## Download folder
 
 Converter → **Save to … / Change folder** picks the folder for everything the developer panel saves (converted files, recordings, reports, generated DLLs). It is remembered; the default is the Desktop. On phones files go to Download/Diviora and the app's library.
+
+## Same developer password on every device
+
+"Change password" in the developer panel changes it on that device at once and saves `developer_access.json` (salted PBKDF2 hashes only, never the password) to the download folder, together with a NEW recovery key shown once.
+
+To make that password work on every device (PCs and phones):
+1. GitHub → the repository → Settings → Secrets and variables → Actions → New repository secret.
+2. Name: `DIVIORA_DEVELOPER_ACCESS`. Value: the whole content of the saved `developer_access.json`.
+3. Push any change (or re-run the workflow). Every build from then on accepts the new password and the new recovery key on every device; the update reaches devices through the normal automatic update.
+
+Until then, on another device use the ORIGINAL password or the ORIGINAL recovery key (the ones built into the app), or change the password there too.
+Use a long password (for example four or more unrelated words): its salted hash ships inside the app.
