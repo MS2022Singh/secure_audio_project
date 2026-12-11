@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased — installer shows no engine details
+
+- The installer's "Show details" listed the engine self-test (sample settings used to test the engine, registry entries and the engine's status). It now shows only the step names: the install script's output is no longer passed to the installer (nsExec::Exec), the self-test prints only pass/fail (details with --verbose for the developer), helper output is discarded, and Verify / Diagnose no longer print the engine status file. install.log keeps only the last run and is readable by administrators only.
+
 ## Unreleased — links from other sites, inspector, resolver
 
 - Links from YouTube and other sites play through Diviora on phones and PCs (configuration + watermark): new link readers for Vimeo, Dailymotion, SoundCloud, X (Twitter), Reddit, Streamable, archive.org, public Instagram posts, and any page that names its video or audio. HLS streams (.m3u8: transport stream, fragmented MP4, raw AAC/MP3 parts, AES-128 encryption) are joined into one sound file; seeking works in all of them. The picture plays muted where the device can show it, otherwise the sound plays alone.

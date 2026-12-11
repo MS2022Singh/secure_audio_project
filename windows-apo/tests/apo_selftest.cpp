@@ -73,6 +73,11 @@ static double RunBlockDb(IAudioProcessingObjectRT* rt, double freq, int blocks) 
 
 // apo_selftest.exe --sealed <dll> <want dB>: a DLL made by "Generate DLL" must use the
 // configuration sealed in it and ignore config.dvr (here a conflicting -24 dB one).
+// Details (test names, levels, status) only with --verbose: the installer shows nothing about
+// how configurations are written or what the engine reports.
+static bool g_verbose = false;
+#define VPRINTF(...) do { if (g_verbose) printf(__VA_ARGS__); } while (0)
+
 static int SealedTest(const wchar_t* dllPath, double want) {
     wchar_t tmpDir[MAX_PATH];
     GetTempPathW(MAX_PATH, tmpDir);
@@ -101,14 +106,15 @@ static int SealedTest(const wchar_t* dllPath, double want) {
     Sleep(1500);
     double got = RunBlockDb(rt, 1000, 40);
     bool ok = fabs(got - want) <= 0.05;
-    printf("sealed DLL %ls: %8.2f dB (want %6.1f) %s\n", dllPath, got, want, ok ? "PASS" : "FAIL");
+    VPRINTF("sealed DLL %ls: %8.2f dB (want %6.1f) %s\n", dllPath, got, want, ok ? "PASS" : "FAIL");
+    if (!g_verbose) printf("sealed DLL check: %s\n", ok ? "PASS" : "FAIL");
     Sleep(1200);
     char st[1024] = {}; DWORD r = 0;
     HANDLE s = CreateFileW((pd + L"\\Diviora\\apo\\status\\apo_status.json").c_str(), GENERIC_READ, FILE_SHARE_READ|FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
     if (s != INVALID_HANDLE_VALUE) { ReadFile(s, st, sizeof(st) - 1, &r, nullptr); CloseHandle(s); }
-    printf("status: %s", r ? st : "MISSING\n");
+    VPRINTF("status: %s", r ? st : "MISSING\n");
     bool embeddedFlag = strstr(st, "\"embedded_config\":true") != nullptr;
-    if (!embeddedFlag) printf("status does not report embedded_config: FAIL\n");
+    if (!embeddedFlag) VPRINTF("status does not report embedded_config: FAIL\n");
     conf->UnlockForProcess();
     rt->Release(); conf->Release(); apo->Release(); cf->Release();
     DeleteFileW(cfg.c_str());
@@ -116,6 +122,7 @@ static int SealedTest(const wchar_t* dllPath, double want) {
 }
 
 int wmain(int argc, wchar_t** argv) {
+    for (int i = 1; i < argc; ++i) if (wcscmp(argv[i], L"--verbose") == 0) { g_verbose = true; for (int j = i; j + 1 < argc; ++j) argv[j] = argv[j + 1]; --argc; break; }
     if (argc >= 4 && wcscmp(argv[1], L"--sealed") == 0) return SealedTest(argv[2], _wtof(argv[3]));
     wchar_t tmpDir[MAX_PATH];
     GetTempPathW(MAX_PATH, tmpDir);
@@ -138,18 +145,18 @@ int wmain(int argc, wchar_t** argv) {
     apo->QueryInterface(__uuidof(IAudioProcessingObjectConfiguration), (void**)&conf);
     apo->QueryInterface(__uuidof(IAudioProcessingObjectRT), (void**)&rt);
     APO_REG_PROPERTIES* rp = nullptr; apo->GetRegistrationProperties(&rp);
-    printf("registration: maxInstances=%u flags=%u\n", rp->u32MaxInstances, (unsigned)rp->Flags); CoTaskMemFree(rp);
+    VPRINTF("registration: maxInstances=%u flags=%u\n", rp->u32MaxInstances, (unsigned)rp->Flags); CoTaskMemFree(rp);
 
-    printf("initialize: 0x%lx\n", apo->Initialize(0, nullptr));
+    { HRESULT h0 = apo->Initialize(0, nullptr); VPRINTF("initialize: 0x%lx\n", h0); }
     FakeMediaType mt;
     APO_CONNECTION_DESCRIPTOR d{ APO_CONNECTION_BUFFER_TYPE_EXTERNAL, 0, 480, &mt, 0 };
     APO_CONNECTION_DESCRIPTOR* pd1 = &d;
-    printf("lock: 0x%lx\n", conf->LockForProcess(1, &pd1, 1, &pd1));
+    { HRESULT h1 = conf->LockForProcess(1, &pd1, 1, &pd1); VPRINTF("lock: 0x%lx\n", h1); }
 
     int fails = 0;
     auto check = [&](const char* name, double got, double want, double tol) {
         bool ok = fabs(got - want) <= tol; fails += !ok;
-        printf("%-44s %8.2f dB (want %6.1f) %s\n", name, got, want, ok ? "PASS" : "FAIL");
+        VPRINTF("%-44s %8.2f dB (want %6.1f) %s\n", name, got, want, ok ? "PASS" : "FAIL");
     };
     check("no config -> pass-through @1k", RunBlockDb(rt, 1000, 40), 0, 0.01);
 
@@ -173,9 +180,9 @@ int wmain(int argc, wchar_t** argv) {
     char st[1024] = {}; DWORD r = 0;
     HANDLE s = CreateFileW((pd + L"\\Diviora\\apo\\status\\apo_status.json").c_str(), GENERIC_READ, FILE_SHARE_READ|FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
     if (s != INVALID_HANDLE_VALUE) { ReadFile(s, st, sizeof(st) - 1, &r, nullptr); CloseHandle(s); }
-    printf("status: %s", r ? st : "MISSING\n"); fails += !r;
+    VPRINTF("status: %s", r ? st : "MISSING\n"); fails += !r;
 
-    printf("unlock: 0x%lx\n", conf->UnlockForProcess());
+    { HRESULT h2 = conf->UnlockForProcess(); VPRINTF("unlock: 0x%lx\n", h2); }
     rt->Release(); conf->Release(); apo->Release();
 
     // Aggregated creation: what audiodg.exe does (CreateInstance(outer, IID_IUnknown)).

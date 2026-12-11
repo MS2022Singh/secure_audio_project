@@ -39,11 +39,12 @@ if ([Environment]::Is64BitOperatingSystem -and -not [Environment]::Is64BitProces
 $LogFile = Join-Path $env:ProgramData 'Diviora\install.log'
 try {
     New-Item -ItemType Directory -Force -Path (Split-Path $LogFile) | Out-Null
-    Start-Transcript -Path $LogFile -Append -Force | Out-Null
+    Start-Transcript -Path $LogFile -Force | Out-Null   # last run only
+    # The log is for administrators only (it holds step names and errors, never configuration).
+    & icacls.exe $LogFile /inheritance:r /grant:r '*S-1-5-18:(F)' '*S-1-5-32-544:(F)' 2>&1 | Out-Null
 } catch {}
 trap {
     Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    Write-Host $_.ScriptStackTrace
     try { Stop-Transcript | Out-Null } catch {}
     exit 1
 }
@@ -204,12 +205,12 @@ if ($Diagnose) {
     foreach ($f in $StatusFile, $FallbackStatus) {
         if (Test-Path $f) {
             $age = [int](New-TimeSpan -Start (Get-Item $f).LastWriteTime -End (Get-Date)).TotalSeconds
-            Say "  $f  (updated ${age}s ago)" 'Green'
-            Get-Content $f -Raw | Write-Host
+            Say "  status file updated ${age}s ago" 'Green'
+            # (Its contents are not shown: they describe the running configuration.)
         } else { Say "  $f  (not present)" }
     }
     $cfg = Join-Path $ApoDir 'config.dvr'
-    Say ("  Locked config present: " + (Test-Path $cfg) + $(if (Test-Path $cfg) { " ($((Get-Item $cfg).Length) bytes, $((Get-Item $cfg).LastWriteTime))" } else { '' }))
+    Say ("  Locked config present: " + (Test-Path $cfg))
     Say "`n[6] Locked folder permissions"
     foreach ($d in $ApoDir, (Join-Path $ApoDir 'status')) {
         if (Test-Path $d) { Say "  $d"; Say ("    " + (Get-Acl $d).Sddl) }
@@ -231,11 +232,11 @@ if ($Verify) {
     }
     $s = Get-Content $StatusFile -Raw | ConvertFrom-Json
     $age = (New-TimeSpan -Start (Get-Item $StatusFile).LastWriteTime -End (Get-Date)).TotalSeconds
-    $s | Format-List | Out-String | Write-Host
+    # (The status itself is not printed: it describes the running configuration.)
     if ($age -gt 5) { Say "Status is $([int]$age)s old: audiodg.exe is not running the APO right now (play some audio)." 'Yellow'; exit 1 }
     if ($s.process -ne 'audiodg.exe') { Say "Unexpected writer process '$($s.process)'." 'Red'; exit 1 }
     if ($s.process_calls -eq 0) { Say 'APO is loaded in audiodg.exe but no audio has passed yet. Play something.' 'Yellow'; exit 1 }
-    if (-not $s.config_loaded) { Say "APO is processing audio in pass-through. Config: $($s.last_error). Upload + Lock a config in Diviora." 'Yellow'; exit 0 }
+    if (-not $s.config_loaded) { Say "APO is processing audio in pass-through. Upload + Lock a config in Diviora." 'Yellow'; exit 0 }
     if ($s.filtered_frames -gt 0) { Say 'VERIFIED: DivioraAPO is inside audiodg.exe and applying your locked configuration.' 'Green'; exit 0 }
     Say 'Config loaded but no frames filtered yet (non-float stream?). Check non_float_streams.' 'Yellow'
     exit 1
@@ -254,7 +255,7 @@ if ($Uninstall) {
     if (Test-Path $Manifest) {
         $m = Get-Content $Manifest -Raw | ConvertFrom-Json
         Say "Restoring stream-effect values for endpoint $($m.EndpointGuid)..." 'Cyan'
-        & $BackupPs1 -EndpointGuid $m.EndpointGuid -Mode restore
+        & $BackupPs1 -EndpointGuid $m.EndpointGuid -Mode restore *> $null
     } else {
         Say 'No install manifest found; endpoint values were not changed by this installer.' 'Yellow'
     }
@@ -281,7 +282,7 @@ if ($Canary) {
     Say '  Skipped: CANARY build (always -12 dB) cannot pass the level checks. Diagnostic use only.' 'Yellow'
 } else {
     Push-Location $BuildDir
-    & .\apo_selftest.exe
+    & .\apo_selftest.exe *> $null
     $selftest = $LASTEXITCODE
     Pop-Location
     if ($selftest -ne 0) { throw 'Self-test failed. Nothing was installed.' }
@@ -294,7 +295,7 @@ $guid = if ($guidOut) { "$guidOut".Trim() } else { '' }
 if ($guid -notmatch '^\{[0-9a-fA-F-]{36}\}$') {
     throw "Could not read the default speakers' endpoint GUID. Check that a playback device is set as default in Sound settings. Nothing was changed."
 }
-& $BackupPs1 -EndpointGuid $guid -Mode backup
+& $BackupPs1 -EndpointGuid $guid -Mode backup *> $null
 New-Item -ItemType Directory -Force -Path (Split-Path $Manifest) | Out-Null
 @{ EndpointGuid = $guid; InstalledAt = (Get-Date).ToString('s') } | ConvertTo-Json | Set-Content $Manifest
 
@@ -324,8 +325,8 @@ try {
     # bind, restart audio, play a short quiet sound, and check Diviora reported this device.
     $loadedSlot = $null
     foreach ($slot in '7', '6', '5') {
-        & (Join-Path $BuildDir 'injector_single_slot.exe') --slot $slot
-        if ($LASTEXITCODE -ne 0) { throw 'Binding failed (see the message above).' }
+        & (Join-Path $BuildDir 'injector_single_slot.exe') --slot $slot *> $null
+        if ($LASTEXITCODE -ne 0) { throw 'Binding to the speakers failed.' }
         if (Test-DivioraLoaded $guid) { $loadedSlot = $slot; break }
         Say "  Windows did not load Diviora from slot ,$slot on this device; trying the next one." 'Yellow'
     }
@@ -341,7 +342,7 @@ catch {
     Say 'Rolling back to native Windows audio...' 'Yellow'
     try { Ensure-AudioRunning } catch { Say "Could not start Windows Audio: $($_.Exception.Message). Reboot to restore sound." 'Red' }
     try {
-        & $BackupPs1 -EndpointGuid $guid -Mode restore
+        & $BackupPs1 -EndpointGuid $guid -Mode restore *> $null
         Say 'Rolled back. Native audio settings restored.' 'Yellow'
     } catch {
         Say "Rollback of registry values failed: $($_.Exception.Message)" 'Red'
