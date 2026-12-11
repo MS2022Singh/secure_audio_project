@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased — YouTube: add the TV-embedded client
+
+- Phone YouTube: added the TV-embedded player as another client to try when the app clients are turned away with "Sign in to confirm you're not a bot". It uses a different request path that sometimes still returns a direct, un-gated sound stream. The resolver tries it in turn and remembers whichever works.
+
 ## Unreleased — configuration format hidden in the engine; MP3 off by default
 
 - The configuration language's keywords no longer appear as plain text in the engine (DivioraAPO.dll) or the app. The parser now compares a case-folded hash of each command, filter type, watermark field and expression function/variable against stored numbers, and the few developer-facing messages that named the format are stored XOR-encoded and decoded only in memory. A `strings` scan of the engine reveals none of: Preamp, Filter, Channel, Device, Copy, Delay, Include, GraphicEQ, Convolution, LoudnessCorrection, DivioraWatermark/Clip, DivioraExtensions, DivioraFile, If/ElseIf/Else/EndIf/Eval, the filter types (PK, LS, HS, LP, HP, NOF…), the watermark fields (Id, Freq, Amp…), the expression variables (sampleRate, channelCount, deviceName…) or functions. The developer's own configuration and its values were already encrypted; this hides the format's vocabulary too. Reading and writing configurations is unchanged.

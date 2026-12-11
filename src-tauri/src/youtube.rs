@@ -28,6 +28,8 @@ struct Client {
     id: &'static str,
     version: &'static str,
     ua: &'static str,
+    /// Device kind, which decides the context shape: "ios", "androidvr" or "tvembed".
+    kind: &'static str,
     extra: &'static [(&'static str, serde_json::Value)],
 }
 
@@ -38,6 +40,7 @@ fn clients() -> Vec<Client> {
             id: "28",
             version: "1.62.27",
             ua: "com.google.android.apps.youtube.vr.oculus/1.62.27 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+            kind: "androidvr",
             extra: &[],
         },
         Client {
@@ -45,6 +48,17 @@ fn clients() -> Vec<Client> {
             id: "5",
             version: "20.10.4",
             ua: "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+            kind: "ios",
+            extra: &[],
+        },
+        // TV embedded player: a different request path that often still returns direct stream
+        // URLs when the app clients are turned away ("sign in to confirm you're not a bot").
+        Client {
+            name: "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
+            id: "85",
+            version: "2.0",
+            ua: "Mozilla/5.0 (PlayStation; PlayStation 4/12.00) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.0 Safari/605.1.15",
+            kind: "tvembed",
             extra: &[],
         },
         Client {
@@ -52,6 +66,7 @@ fn clients() -> Vec<Client> {
             id: "28",
             version: "1.57.29",
             ua: "com.google.android.apps.youtube.vr.oculus/1.57.29 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+            kind: "androidvr",
             extra: &[],
         },
     ]
@@ -130,19 +145,22 @@ fn visitor_data() -> Option<String> {
 }
 
 fn ask_player(id: &str, c: &Client, visitor: Option<&str>) -> Result<serde_json::Value, String> {
-    let mut client = if c.name == "IOS" {
-        serde_json::json!({
+    let mut client = match c.kind {
+        "ios" => serde_json::json!({
             "clientName": c.name, "clientVersion": c.version,
             "deviceMake": "Apple", "deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "18.3.2.22D82",
             "hl": "en", "gl": "US", "timeZone": "UTC", "utcOffsetMinutes": 0
-        })
-    } else {
-        serde_json::json!({
+        }),
+        "tvembed" => serde_json::json!({
+            "clientName": c.name, "clientVersion": c.version, "clientScreen": "EMBED",
+            "hl": "en", "gl": "US", "timeZone": "UTC", "utcOffsetMinutes": 0
+        }),
+        _ => serde_json::json!({
             "clientName": c.name, "clientVersion": c.version,
             "deviceMake": "Oculus", "deviceModel": "Quest 3",
             "androidSdkVersion": 32, "osName": "Android", "osVersion": "12L",
             "hl": "en", "gl": "US", "timeZone": "UTC", "utcOffsetMinutes": 0
-        })
+        }),
     };
     for (k, v) in c.extra {
         client[*k] = v.clone();
@@ -150,8 +168,13 @@ fn ask_player(id: &str, c: &Client, visitor: Option<&str>) -> Result<serde_json:
     if let Some(vd) = visitor {
         client["visitorData"] = serde_json::Value::String(vd.to_string());
     }
+    let mut context = serde_json::json!({ "client": client });
+    if c.kind == "tvembed" {
+        // The embedded player reports the page it is embedded on.
+        context["thirdParty"] = serde_json::json!({ "embedUrl": "https://www.youtube.com/" });
+    }
     let body = serde_json::json!({
-        "context": { "client": client },
+        "context": context,
         "videoId": id,
         "playbackContext": { "contentPlaybackContext": { "html5Preference": "HTML5_PREF_WANTS" } },
         "contentCheckOk": true, "racyCheckOk": true
