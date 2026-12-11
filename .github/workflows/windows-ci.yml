@@ -363,7 +363,11 @@ jobs:
             gh api "repos/$REPO/releases?per_page=100" -q '.[] | select(.tag_name=="test-build") | .id' |
               while read -r id; do gh api -X DELETE "repos/$REPO/releases/$id" || true; done
             gh api -X DELETE "repos/$REPO/git/refs/tags/test-build" || true
-            gh release create test-build out/* --repo "$REPO" --prerelease \
+            # This repository's own copy points at its own files, so apps older than 0.3.89
+            # (which accept only this repository's address) can still install it while it is public.
+            rm -rf files && cp -r out files
+            if [ "$PUBLIC" != 1 ]; then sed -i "s#MS2022Singh/diviora-downloads/#$REPO/#g" files/latest.json; fi
+            gh release create test-build files/* --repo "$REPO" --prerelease \
               $TARGET_ARGS \
               --title "Test build 0.3.${{ github.run_number }} (${GITHUB_REF_NAME}, ${GITHUB_SHA::7})" \
               --notes "Latest automatic test build. Windows: run Diviora-Setup-windows-x64.exe (if SmartScreen warns: More info → Run anyway). Android: install Diviora-android-test.apk (allow installing unknown apps). How to check everything: docs/ACCEPTANCE_TESTS.md. Not for distribution to users."

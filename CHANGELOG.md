@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased — developer manual, watermark section moved
+
+- Developer manual (docs/Diviora-Developer-Manual.pdf, source docs/developer-manual.html): every developer feature, first-time security setup, passwords, signing key, approved devices, updates and troubleshooting.
+- Developer panel: Watermark is now section 02, above Device & analysis (03).
+- The private repository's own release points at its own files, so apps older than 0.3.89 can still install it while that repository is public.
+
 ## Unreleased — updates from a public downloads repository
 
 - The source repository is private, so apps now look for updates in the public repository MS2022Singh/diviora-downloads (installers, engine DLL, checksums and update file only). Every build is published there (secret DIVIORA_DOWNLOADS_TOKEN) as well as in the private repository. Rollback works the same way.

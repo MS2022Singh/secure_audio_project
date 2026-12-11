@@ -1,0 +1,275 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Diviora Developer Manual</title>
+<style>
+  @page { size: A4; margin: 18mm 16mm 18mm 16mm; }
+  :root { --ink: #1b1b22; --muted: #5a5a6a; --accent: #6b1f8f; --green: #157a3c; --line: #d9d6e2; --box: #f6f3fa; --warn: #fff6e5; --warnline: #e0a43a; }
+  body { font-family: "DejaVu Sans", Arial, sans-serif; color: var(--ink); font-size: 10.5pt; line-height: 1.5; margin: 0; }
+  h1 { font-size: 24pt; color: var(--accent); margin: 0 0 4px 0; letter-spacing: 0.5px; }
+  h2 { font-size: 15pt; color: var(--accent); border-bottom: 2px solid var(--line); padding-bottom: 4px; margin: 26px 0 10px 0; page-break-after: avoid; }
+  h3 { font-size: 12pt; margin: 16px 0 6px 0; page-break-after: avoid; }
+  p { margin: 6px 0; }
+  ul, ol { margin: 6px 0 6px 0; padding-left: 22px; }
+  li { margin: 2px 0; }
+  code { font-family: "DejaVu Sans Mono", monospace; font-size: 9.2pt; background: #efedf3; padding: 0 3px; border-radius: 3px; }
+  .cover { text-align: left; padding: 40mm 0 10mm 0; page-break-after: always; }
+  .cover .sub { font-size: 13pt; color: var(--muted); letter-spacing: 3px; }
+  .cover p { max-width: 150mm; }
+  .note { background: var(--box); border-left: 4px solid var(--accent); padding: 8px 12px; margin: 10px 0; page-break-inside: avoid; }
+  .warn { background: var(--warn); border-left: 4px solid var(--warnline); padding: 8px 12px; margin: 10px 0; page-break-inside: avoid; }
+  table { border-collapse: collapse; width: 100%; margin: 8px 0; font-size: 9.6pt; page-break-inside: auto; }
+  th, td { border: 1px solid var(--line); padding: 5px 7px; text-align: left; vertical-align: top; }
+  th { background: var(--box); }
+  tr { page-break-inside: avoid; }
+  .toc ol { columns: 2; column-gap: 24px; }
+  .small { font-size: 9pt; color: var(--muted); }
+</style>
+</head>
+<body>
+
+<div class="cover">
+  <h1>DIVIORA</h1>
+  <div class="sub">PSYCHOACOUSTICS</div>
+  <h2 style="border:0; margin-top: 30px;">Developer Manual</h2>
+  <p>What every developer feature does, how to use it, how to set up keys, passwords and devices, and how to solve the problems a developer may meet.</p>
+  <p class="small">For app version 0.3.90 and later. For the developer only: keep this file private. It contains no passwords, keys or configuration values, and none should ever be written into it.</p>
+  <div class="toc">
+    <h3>Contents</h3>
+    <ol>
+      <li>Opening the developer panel</li>
+      <li>First-time security setup (checklist)</li>
+      <li>Developer password and recovery key</li>
+      <li>Developer signing key</li>
+      <li>Approved developer devices</li>
+      <li>Configuration and Windows audio engine</li>
+      <li>Generate DLL</li>
+      <li>Converter, queue and quality</li>
+      <li>Screen recorder and download folder</li>
+      <li>Watermark</li>
+      <li>Device and analysis</li>
+      <li>Users and publishing</li>
+      <li>Security alerts</li>
+      <li>Test signal, Verify and Diagnosis</li>
+      <li>Player features (phone and PC)</li>
+      <li>Builds, updates and the downloads repository</li>
+      <li>What is protected, and where it lives</li>
+      <li>Troubleshooting</li>
+    </ol>
+  </div>
+</div>
+
+<h2>1. Opening the developer panel</h2>
+<ul>
+  <li><b>PC:</b> press <code>Ctrl + Shift + D</code>. <b>Phone:</b> tap the <b>DIVIORA</b> logo 7 times quickly. The <b>Master Security</b> screen opens.</li>
+  <li>Type the developer password (or the recovery key) and press <b>Unlock Master Panel</b>.</li>
+  <li>The login screen also shows <b>This device: DIVIORA-HWID-…</b> (this device's ID, used for approved devices) and <b>Import device pass</b>.</li>
+  <li>The session locks itself after 15 minutes without input, or when you press the shortcut again.</li>
+  <li>Five wrong attempts pause the login for 60 seconds (also after restarting the app), and you get a security alert.</li>
+</ul>
+<p>The panel has six sections: <b>01 Configuration &amp; system engine</b>, <b>02 Watermark</b>, <b>03 Device &amp; analysis</b>, <b>04 Users &amp; publishing</b>, <b>05 Security</b>, <b>06 Test signal</b>. Every developer action is also checked by the app's core: hiding buttons is not the protection.</p>
+
+<h2>2. First-time security setup (checklist)</h2>
+<p>Do these once, in this order. Steps marked GitHub are done in the browser on github.com.</p>
+<ol>
+  <li><b>Change the developer password</b> on your main device (section 3). Keep the recovery key somewhere offline.</li>
+  <li><b>Create the developer signing key</b> on your main device (section 4) and save its backup file on two USB drives.</li>
+  <li><b>GitHub:</b> set the variable <code>DIVIORA_SIGNING_PUBKEY</code> to your public key (section 4).</li>
+  <li><b>Import the signing key backup</b> on any other device that should lock or publish configurations.</li>
+  <li><b>Make the approved device list</b> (section 5), import it on your other devices, and send <code>developer_devices.txt</code> to be built into the app.</li>
+  <li><b>Lock your configuration again</b> from a device with the signing key, so it is signed.</li>
+  <li><b>GitHub:</b> check that the <code>DIVIORA_DOWNLOADS_TOKEN</code> secret is set and note its expiry date (section 16).</li>
+</ol>
+<div class="warn">Once <code>DIVIORA_SIGNING_PUBKEY</code> is set, the engine and the apps play <b>only</b> configurations signed with your key. A configuration locked before that (unsigned) plays normal sound until you lock it again from a device that has the signing key.</div>
+
+<h2>3. Developer password and recovery key</h2>
+<h3>How it works</h3>
+<ul>
+  <li>The app contains only a salted hash (PBKDF2-SHA256, 600 000 rounds) of the original developer password and of the recovery key. The password itself is never stored anywhere.</li>
+  <li>The <b>recovery key</b> (format <code>DVR-XXXX-XXXX-XXXX-XXXX-XXXX</code>) unlocks the panel on every device, always.</li>
+  <li>A changed password is stored <b>only on the device where you changed it</b>. Users cannot create or reset a developer password: a change needs the real current password or recovery key.</li>
+  <li>A changed password is never built into app versions.</li>
+</ul>
+<h3>Change the password</h3>
+<ol>
+  <li>Unlock the panel → <b>05 Security → Developer Password</b>.</li>
+  <li>Enter the current password (or recovery key), the new password twice (at least 10 characters, using three of: lowercase, uppercase, digits, symbols).</li>
+  <li>Press <b>Change password</b>. It works at once on this device; the old one stops working here.</li>
+</ol>
+<h3>Same password on several devices</h3>
+<p>On each other device, log in with the <b>original</b> password or the recovery key, then change the password there to the same new one. A password changed on one device does not work on another device until you do this.</p>
+<h3>Which password does this device expect?</h3>
+<p>After a wrong attempt the app tells you, without showing any password, whether this device still uses the original password or a password changed on a given date, and how many attempts are left.</p>
+
+<h2>4. Developer signing key</h2>
+<p><b>05 Security → Developer Signing Key.</b> Every configuration you lock, publish or seal into a DLL is signed with this key. Builds that carry your public key play only configurations you signed, so nobody else can configure Diviora and any change to a configuration makes it play normal sound. The private key never leaves your devices.</p>
+<h3>Create it (once)</h3>
+<ol>
+  <li>Type a backup passphrase (12 or more characters) and press <b>Create signing key</b>.</li>
+  <li>The app shows your <b>public key</b> (64 characters, not secret) and saves <code>Diviora-signing-key-BACKUP.dvrkey</code> (encrypted with the passphrase) in your download folder.</li>
+  <li>Copy the backup file to two offline USB drives, then delete it from the download folder. Keep the passphrase separately. Without the backup and the passphrase, a lost key cannot be recovered.</li>
+</ol>
+<h3>Put the public key into the builds (GitHub)</h3>
+<ol>
+  <li>github.com → <b>secure_audio_project → Settings → Secrets and variables → Actions → Variables</b> tab → <b>New repository variable</b>.</li>
+  <li>Name: <code>DIVIORA_SIGNING_PUBKEY</code>. Value: the public key. Save. The next build enforces signing.</li>
+</ol>
+<h3>Use the key on another device</h3>
+<p>Copy the backup file to that device, type the passphrase, press <b>Import backup</b> and choose the file. <b>Export backup</b> writes a new backup with a passphrase you choose.</p>
+
+<h2>5. Approved developer devices</h2>
+<p><b>05 Security → Approved developer devices.</b> Only listed devices can open the developer panel, whatever password is typed. Other devices are refused before the password is checked (so they cannot even be used to guess it), and you get the alert <i>Developer login tried on an unapproved device</i>.</p>
+<h3>Make the list</h3>
+<ol>
+  <li>On the device that has your <b>signing key</b>, type the <b>number of devices allowed</b>.</li>
+  <li>Press <b>Add this device</b>, then add each other device's ID from its login screen (<i>This device: DIVIORA-HWID-…</i>), one per line, followed by a label such as <code>Phone 2</code>. Use plain labels, not names.</li>
+  <li>Press <b>Sign, save and export the list</b>. It is saved as <code>developer_devices.txt</code> in your download folder.</li>
+</ol>
+<h3>Give it to the other devices</h3>
+<p>On each other device: login screen → <b>Import device pass</b> → choose <code>developer_devices.txt</code> → log in.</p>
+<h3>Switch the limit on</h3>
+<p>The list is enforced when it is built into the app: put the file in the project as <code>src-tauri/developer_devices.txt</code> (or send it to the person who builds the app). The public key must also be set (section 4). The list holds only one-way codes of the device IDs and your labels: no passwords.</p>
+<h3>Remove or add a device later</h3>
+<ul>
+  <li><b>Add:</b> save a new list with the device, import it on that device.</li>
+  <li><b>Remove:</b> save a new list without it and build it into the next version. A newer list replaces older ones on every device.</li>
+  <li>The device holding the signing key is always allowed.</li>
+</ul>
+
+<h2>6. Configuration and Windows audio engine</h2>
+<p><b>01 Configuration &amp; system engine.</b></p>
+<ul>
+  <li><b>Upload config:</b> an Equalizer APO 1.4 <code>.txt</code>. Select it together with the files it uses (its <code>Include:</code> .txt files and <code>Convolution:</code> .wav files); they are embedded. Supported: Preamp, all Filter types, IIR, GraphicEQ, Convolution, Channel (including virtual channels), Copy, Delay, Device, Include, Stage, If/ElseIf/Else, Eval, backtick expressions. Not supported: VST, LoudnessCorrection.</li>
+  <li><b>Lock Config:</b> encrypts and locks the configuration on this device. On Windows the engine applies it to all system sound within about one second (run the app as Administrator); on phones the player applies it. It is kept after restarts. With a licence server set, it is also published to users.</li>
+  <li><b>Equalizer on/off</b> switches processing; the state is kept after restarts.</li>
+  <li><b>Verify System Audio</b> (PC): play music, press it. Diviora records the speakers and reports whether the engine processed the sound with the locked configuration and whether the watermark is present, with a one-way sound fingerprint.</li>
+  <li><b>Install / Repair System-Wide APO</b> (PC): re-runs the engine installer (administrator prompt). No reboot: Windows audio restarts instead.</li>
+  <li><b>Explain Configuration (no values):</b> shows how the configuration is processed, without any values. Runs on the device only.</li>
+  <li><b>Compare with Equalizer APO</b> (PC): creates test files, then compares Diviora's result with Equalizer APO's.</li>
+</ul>
+
+<h2>7. Generate DLL</h2>
+<p><b>01 → ⚙ Generate DLL</b> saves <code>DivioraAPO-config-&lt;date&gt;.dll</code> to your download folder: the engine with the current configuration sealed inside it (AES-256-GCM, signed).</p>
+<ul>
+  <li>It asks which PC it is for: that PC's Device ID, empty for this PC, or <code>any</code>. A DLL for one PC plays normal sound on any other PC.</li>
+  <li>To use it: rename it to <code>DivioraAPO.dll</code>, replace <code>C:\Program Files\Diviora\DivioraAPO.dll</code>, restart Windows audio.</li>
+  <li>Any changed byte makes it play normal sound, never an altered configuration.</li>
+  <li>The file is saved <b>only</b> on your device. It is never uploaded anywhere.</li>
+</ul>
+<div class="note"><b>Two different DLLs.</b> The <i>engine DLL</i> (<code>DivioraAPO.dll</code>) that the build publishes is the plain, empty engine, the same one inside every installer. It contains no configuration, no watermark settings and nothing from the developer panel. Your <i>configuration DLL</i> is made only by Generate DLL, on your device. On a phone, Generate DLL downloads the plain engine and seals your configuration into it locally.</div>
+
+<h2>8. Converter, queue and quality</h2>
+<p><b>01 → Converter.</b> Makes copies of files or links with your configuration and the watermark applied. The configuration stays encrypted inside Diviora and is never written into the output files.</p>
+<ol>
+  <li>Add to the queue: <b>Add files</b>, <b>Add folder</b> (every audio/video file in it), and links in the box (one per line: direct https media links or YouTube links). <b>Clear queue</b> empties it.</li>
+  <li>Choose the output: MP3, WAV, MP4 + MP3, or WebM + WAV.</li>
+  <li>Type the quality: <b>bit rate</b> in kbps (MP3) or <b>bit depth</b> (WAV: 8, 16, 24, 32, or <code>32f</code> / <code>64f</code> for float), and the <b>sample rate</b> in Hz (empty = as the source).</li>
+  <li>Press <b>Convert</b>. Files are processed one after another; each line reports where it was saved and whether the watermark was verified in the file.</li>
+</ol>
+<ul>
+  <li>MP3 has fixed sample rates (up to 48 kHz) and bit rates (up to 320 kbps): the nearest one is used and the result says so. WAV takes any rate.</li>
+  <li>YouTube links give the processed sound (MP3/WAV). For the picture, use the Screen recorder.</li>
+  <li>A peak limiter keeps the configuration's full boost; only peaks that would go over full scale are turned down.</li>
+  <li><b>Check a file for the watermark</b> tests any audio or video file.</li>
+</ul>
+
+<h2>9. Screen recorder and download folder</h2>
+<ul>
+  <li><b>Screen recorder (PC):</b> Start recording → choose a screen, window or tab → tick <i>Share system audio</i>. Stop and save writes MP4 (or WebM) plus an optional MP3, written to disk while recording (no length limit). With the Diviora engine on the speakers, the recording already carries your configuration and watermark.</li>
+  <li><b>Phones:</b> use the phone's own screen recorder (sound: Media), then add the recording to the Converter.</li>
+  <li><b>Download folder:</b> Converter → <b>Change folder</b> sets where everything from the developer panel is saved (converted files, recordings, reports, DLLs, key backups, device lists). Default: Desktop. Phones: Download/Diviora and the app library.</li>
+</ul>
+
+<h2>10. Watermark</h2>
+<p><b>02 Watermark.</b> An inaudible signature added to everything Diviora plays and exports.</p>
+<ul>
+  <li><b>Tone mode:</b> Signature ID, carrier frequency and amplitude; the ID is keyed into short bursts.</li>
+  <li><b>Clip mode:</b> upload your own clip (for example a spectral picture). It is mixed in whole and unchanged at the amplitude, once at the start of every interval (interval 0 = looped), so it shows in a spectrogram as designed.</li>
+  <li><b>Time window, interval, auto mode</b> (only under music).</li>
+  <li><b>Lock Watermark Settings</b> saves them; they travel inside the locked configuration.</li>
+  <li><b>Export Watermark Audit Report</b> checks the track selected in the player for the signature.</li>
+</ul>
+<p>Consumers never see whether a watermark or processing is active: they only see a small green dot on the cover.</p>
+
+<h2>11. Device and analysis</h2>
+<p><b>03 Device &amp; analysis.</b> Shows the detected audio device and channel layout (stereo, 5.1, 7.1 or a custom layout) and the analysis panel: measured peak gain, latency, start-up time and CPU use of the uploaded configuration.</p>
+
+<h2>12. Users and publishing</h2>
+<p><b>04 Users &amp; publishing</b> needs a licence server (not deployed yet).</p>
+<ul>
+  <li><b>Active Installations:</b> every installation's licence, status, version, platform, last contact and configuration version, with totals.</li>
+  <li><b>Publish to Users:</b> sends the locked configuration end-to-end encrypted to every activated device (they receive it within about 5 minutes).</li>
+  <li><b>Free Access Token Generator:</b> single-use invite tokens.</li>
+  <li>The developer credentials file <code>%LOCALAPPDATA%\Diviora\developer.json</code> (server address and admin token) belongs only on your PC, never on a user's device.</li>
+</ul>
+
+<h2>13. Security alerts</h2>
+<p><b>05 Security → Security Alerts</b>, graded high, medium and low, with a red banner for new ones. Recorded: wrong-password lockouts, developer login on an unapproved device, debugger attached, locked configuration altered or copied, developer files altered, licence tried on a second device, unknown licence key, reused invite, wrong developer token at the server. Only the kind of event, the time and a short device code are recorded: never configuration data or passwords.</p>
+
+<h2>14. Test signal, Verify and Diagnosis</h2>
+<ul>
+  <li><b>06 Test signal:</b> plays test tones through the processing to hear the configuration.</li>
+  <li><b>Verify (phone):</b> reports where the configuration comes from, which section and layout the phone uses, and an end-to-end test with watermark detection, without values.</li>
+  <li><b>Audio Diagnosis:</b> shows the signature state, the engine state and a one-way sound fingerprint. Compare the fingerprint between devices: the same fingerprint means the same processing.</li>
+</ul>
+
+<h2>15. Player features (phone and PC)</h2>
+<ul>
+  <li>Music player with seek, repeat, shuffle, speed, playlist and library. Plays WAV, MP3, FLAC, OGG, M4A/MP4 sound. Keeps playing when minimised on phones.</li>
+  <li>Configuration changes are followed during a track (within about a second).</li>
+  <li><b>Video &amp; URL player:</b> files and direct media links; on phones the sound goes through Diviora while the picture plays muted, kept in step.</li>
+  <li><b>YouTube on phones:</b> a YouTube link plays through Diviora (configuration + watermark). If YouTube refuses, it falls back to YouTube's own player, with unprocessed sound, and says so.</li>
+  <li>Instagram links play in Instagram's embedded player (not processed on phones; processed on PC by the system engine).</li>
+  <li><b>Developer-only downloads</b> (visible only after developer login): Download Processed Audio, Download processed audio / video in the video player.</li>
+  <li>Diviora processes only what plays inside it on a phone; Android does not allow an ordinary app to process other apps' sound. On Windows the engine processes all system sound.</li>
+</ul>
+
+<h2>16. Builds, updates and the downloads repository</h2>
+<ul>
+  <li>Every change pushed to the project is built automatically (Windows installer, Android APK, engine DLL) and tested. A version number <code>0.3.&lt;build&gt;</code> is given.</li>
+  <li>The build is published in two places: the private <b>secure_audio_project</b> (your copy) and the public <b>diviora-downloads</b> (only installers, the plain engine DLL, checksums and the update file).</li>
+  <li>Installed apps (0.3.89 and later) check <b>diviora-downloads</b>. Windows updates itself at start-up and every 6 hours; phones show <b>Download update</b>.</li>
+  <li><b>Roll back:</b> the previous build is kept as <i>previous-build</i>; the app's roll-back option installs it.</li>
+  <li><b>Token for publishing:</b> GitHub secret <code>DIVIORA_DOWNLOADS_TOKEN</code> (fine-grained token, only <code>diviora-downloads</code>, Contents: Read and write). When it expires, builds stop reaching users and the build log shows a warning: create a new token and update the secret.</li>
+  <li><b>Build minutes:</b> GitHub gives private repositories a limited number of free build minutes per month (Windows minutes count double). If they run out, builds stop until the next month or until minutes are added in GitHub billing.</li>
+</ul>
+
+<h2>17. What is protected, and where it lives</h2>
+<table>
+  <tr><th>Item</th><th>Where it is</th><th>Who can use it</th></tr>
+  <tr><td>Your configuration</td><td>Encrypted on your devices; sealed in generated DLLs; encrypted per device when published</td><td>Only the engine/player. Never in the repository, downloads, logs or reports</td></tr>
+  <tr><td>Developer password</td><td>Only in your memory. The app keeps a salted hash</td><td>You</td></tr>
+  <tr><td>Recovery key</td><td>Offline, with you</td><td>You (works on every device)</td></tr>
+  <tr><td>Signing key</td><td>Sealed on your devices + passphrase-protected backup on USB</td><td>You</td></tr>
+  <tr><td>Public key</td><td>GitHub variable, built into apps</td><td>Public (not secret)</td></tr>
+  <tr><td>Approved device list</td><td>Your devices + built into the app (one-way codes only)</td><td>Signed by you</td></tr>
+  <tr><td>Downloads token</td><td>GitHub secret</td><td>The build only</td></tr>
+  <tr><td>Plain engine DLL, installers</td><td>diviora-downloads (public)</td><td>Anyone; contain no developer data</td></tr>
+</table>
+
+<h2>18. Troubleshooting</h2>
+<table>
+  <tr><th>Problem</th><th>Cause</th><th>Solution</th></tr>
+  <tr><td>Forgot the developer password</td><td>-</td><td>Log in with the <b>recovery key</b>, then change the password (section 3).</td></tr>
+  <tr><td>Lost the recovery key and the password</td><td>-</td><td>A new access file must be built into a new app version (the developer tool <code>tools/set-developer-password.ps1</code> creates it). Keep the recovery key offline to avoid this.</td></tr>
+  <tr><td>New password works on one device, not another</td><td>A changed password is per device</td><td>Log in there with the original password or recovery key, then change it to the same password.</td></tr>
+  <tr><td>"Too many attempts. Try again in … s"</td><td>Five wrong attempts</td><td>Wait 60 seconds. Check the hint about which password this device expects.</td></tr>
+  <tr><td>"This device is not an approved developer device"</td><td>Device not on the list (or Android ID changed after reinstall)</td><td>On an approved device, add this device's ID, save, then Import device pass here.</td></tr>
+  <tr><td>"Signing the list needs your developer signing key on this device"</td><td>No signing key on this device</td><td>Create the key (once) on your main device, or Import backup on this one.</td></tr>
+  <tr><td>Lost the signing key</td><td>-</td><td>Import backup with the passphrase. Without backup: create a new key, set the new public key in GitHub, publish a new version, lock the configuration again.</td></tr>
+  <tr><td>Configuration plays normal sound after an update</td><td>Signing is enforced and the configuration is unsigned or signed with another key</td><td>Lock the configuration again from a device with the right signing key. Audio Diagnosis shows the signature state.</td></tr>
+  <tr><td>No update shown</td><td>Old app version (before 0.3.89) or the downloads token expired</td><td>Install the latest version once by hand from diviora-downloads → Releases; renew the token if needed.</td></tr>
+  <tr><td>Phone: "Update failed: Unexpected update address"</td><td>App older than 0.3.89</td><td>Press <b>Copy link</b>, open it in Chrome, install. Later versions update normally.</td></tr>
+  <tr><td>Windows: SmartScreen warning</td><td>Installer not code-signed (test builds)</td><td>More info → Run anyway.</td></tr>
+  <tr><td>Windows: engine not loaded / no effect</td><td>Engine not installed for this output, or Windows audio not restarted</td><td>Repair Engine (administrator prompt). Then Verify System Audio while music plays.</td></tr>
+  <tr><td>Lock Config fails on Windows</td><td>App not running as Administrator</td><td>Right-click Diviora → Run as administrator.</td></tr>
+  <tr><td>Phone: link sound unprocessed</td><td>Embedded player (Instagram) or YouTube refused</td><td>Use files or direct links; on PC the engine processes everything.</td></tr>
+  <tr><td>Watermark not found in an MP3</td><td>Low bit rate or very short clip</td><td>Use 256–320 kbps or WAV; check with <b>Check a file for the watermark</b>.</td></tr>
+  <tr><td>Developer download buttons missing</td><td>Not logged in as developer on this device</td><td>Log in; they appear only after developer login.</td></tr>
+  <tr><td>Builds stopped</td><td>Monthly build minutes used up, or a GitHub service problem</td><td>Check the Actions tab; re-run the failed job or wait for next month's minutes.</td></tr>
+</table>
+
+<p class="small" style="margin-top: 20px;">Diviora Developer Manual. Keep private.</p>
+</body>
+</html>
