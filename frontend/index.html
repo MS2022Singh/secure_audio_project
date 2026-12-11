@@ -1878,7 +1878,7 @@
                     vid.removeAttribute('src'); vid.load(); vid.style.display = 'none';
                     yt.src = 'https://www.youtube-nocookie.com/embed/' + encodeURIComponent(ytId) + '?autoplay=1&rel=0';
                     ytBox.style.display = 'block';
-                    document.getElementById('lblMediaProcessing').innerText = "⚠ The picture could not be loaded here: playing in YouTube's own player (sound not processed).";
+                    document.getElementById('lblMediaProcessing').innerText = isDevUi() ? "⚠ The picture could not be loaded here: playing in YouTube's own player (sound not processed)." : '';
                     return;
                 }
                 if (vid.getAttribute('src')) document.getElementById('lblMediaProcessing').innerText = "✖ This cannot be played here: the link is a web page, not a video / audio file (or the format is not supported). YouTube and Instagram links play in their own player; for other sites use a direct link to the media file (…/video.mp4).";
