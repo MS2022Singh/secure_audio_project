@@ -43,8 +43,8 @@ jobs:
                  'Preamp:','Filter:','Channel:','Device:','Convolution:','regexSearch','sampleRate',
                  'channelCount','deviceName','Equalizer APO'
           $found = $bad | Where-Object { $text -match [regex]::Escape($_) }
-          if ($found) { Write-Error ("Configuration keyword(s) readable in $dll: " + ($found -join ', ')); exit 1 }
-          Write-Host "OK: no configuration keyword is readable in $dll."
+          if ($found) { Write-Error ("Configuration keyword(s) readable in ${dll}: " + ($found -join ', ')); exit 1 }
+          Write-Host "OK: no configuration keyword is readable in ${dll}."
 
       - name: Generated DLL self-test (sealed configuration used, config.dvr ignored, altered copy plays normally)
         shell: pwsh
