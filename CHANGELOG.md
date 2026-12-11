@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased — updates from a public downloads repository
+
+- The source repository is private, so apps now look for updates in the public repository MS2022Singh/diviora-downloads (installers, engine DLL, checksums and update file only). Every build is published there (secret DIVIORA_DOWNLOADS_TOKEN) as well as in the private repository. Rollback works the same way.
+
 ## Unreleased — approved developer devices, free converter settings
 
 - Approved developer devices: the developer sets how many devices may open the developer panel and lists them (by Device ID, shown on each device's login screen). The list is signed with the developer signing key, so it cannot be edited to add a device. Other devices are refused before the password is checked, and the developer gets an alert. New devices get the list as a "device pass" file (login screen → Import device pass); the list built into the app (src-tauri/developer_devices.txt) switches the limit on and, when a newer list is built in, removes devices everywhere. The list holds only one-way codes of Device IDs and labels.

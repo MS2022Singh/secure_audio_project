@@ -1274,8 +1274,15 @@ pub fn set_playback_volume(volume: f32, manager: State<'_, Arc<Mutex<PlaybackMan
 /// Where test/released builds publish their update manifest (set at build time).
 const UPDATE_MANIFEST: &str = match option_env!("DIVIORA_UPDATE_MANIFEST") {
     Some(u) => u,
-    None => "https://github.com/MS2022Singh/secure_audio_project/releases/download/test-build/latest.json",
+    None => "https://github.com/MS2022Singh/diviora-downloads/releases/download/test-build/latest.json",
 };
+
+/// Update files come from the public downloads repository (the source repository is
+/// private); the old address is still accepted for builds published before the move.
+fn is_update_address(url: &str) -> bool {
+    url.starts_with("https://github.com/MS2022Singh/diviora-downloads/releases/")
+        || url.starts_with("https://github.com/MS2022Singh/secure_audio_project/releases/")
+}
 
 fn version_tuple(v: &str) -> (u64, u64, u64) {
     let mut it = v.trim().trim_start_matches('v').split(|c: char| c == '.' || c == '-').map(|p| p.parse::<u64>().unwrap_or(0));
@@ -1301,7 +1308,7 @@ pub async fn check_for_update(app: AppHandle) -> Result<serde_json::Value, Strin
 /// installs from Diviora (a settings page opens; tap Download update again after allowing).
 #[tauri::command]
 pub async fn install_phone_update(app: AppHandle, url: String) -> Result<String, String> {
-    if !url.starts_with("https://github.com/MS2022Singh/secure_audio_project/releases/") {
+    if !is_update_address(&url) {
         return Err("Unexpected update address.".into());
     }
     #[cfg(not(target_os = "android"))]
@@ -1352,7 +1359,7 @@ pub async fn install_phone_update(app: AppHandle, url: String) -> Result<String,
 #[tauri::command]
 pub fn open_update_download(app: AppHandle, url: String) -> Result<(), String> {
     use tauri_plugin_opener::OpenerExt;
-    if !url.starts_with("https://github.com/MS2022Singh/secure_audio_project/releases/") {
+    if !is_update_address(&url) {
         return Err("Unexpected update address.".into());
     }
     app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())
@@ -1824,7 +1831,7 @@ fn engine_dll_bytes() -> Result<Vec<u8>, String> {
         }
     }
     diviora_client::server::get_bytes(
-        "https://github.com/MS2022Singh/secure_audio_project/releases/download/test-build/DivioraAPO.dll",
+        "https://github.com/MS2022Singh/diviora-downloads/releases/download/test-build/DivioraAPO.dll",
         64 * 1024 * 1024,
     ).map_err(|e| format!("The engine DLL is not on this device and could not be downloaded ({}).", e))
 }

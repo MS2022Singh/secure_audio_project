@@ -57,7 +57,7 @@
   "plugins": {
     "updater": {
       "endpoints": [
-        "https://github.com/MS2022Singh/secure_audio_project/releases/latest/download/latest.json"
+        "https://github.com/MS2022Singh/diviora-downloads/releases/download/test-build/latest.json"
       ],
       "pubkey": "",
       "windows": {

@@ -79,7 +79,7 @@ jobs:
           $v = "0.3.${{ github.run_number }}"
           $pub = (Get-Content .github/test-signing/updater-test.key.pub -Raw).Trim()
           @{ version = $v; bundle = @{ createUpdaterArtifacts = $true }; plugins = @{ updater = @{ pubkey = $pub;
-             endpoints = @("https://github.com/MS2022Singh/secure_audio_project/releases/download/test-build/latest.json") } } } |
+             endpoints = @("https://github.com/MS2022Singh/diviora-downloads/releases/download/test-build/latest.json") } } } |
             ConvertTo-Json -Depth 6 | Set-Content src-tauri/tauri.ci.json
           "TAURI_SIGNING_PRIVATE_KEY=$((Get-Content .github/test-signing/updater-test.key -Raw).Trim())" >> $env:GITHUB_ENV
           "TAURI_SIGNING_PRIVATE_KEY_PASSWORD=diviora-test" >> $env:GITHUB_ENV
@@ -287,7 +287,8 @@ jobs:
           # Update manifest: Windows installs it automatically (signature checked by the app);
           # Android shows "update available".
           SIG=$(cat "$(find dl -name '*-setup.exe.sig' | head -1)")
-          BASE="https://github.com/${{ github.repository }}/releases/download/test-build"
+          # Downloads come from the public downloads repository (this one is private).
+          BASE="https://github.com/MS2022Singh/diviora-downloads/releases/download/test-build"
           SIG="$SIG" BASE="$BASE" V="0.3.${{ github.run_number }}" python3 -c '
           import json, os, datetime
           print(json.dumps({
@@ -324,50 +325,63 @@ jobs:
               --notes "Every build's engine DLL, the SHA-256 of all its downloads, and OpenTimestamps proofs anchored in Bitcoin. Verify: pip install opentimestamps-client; ots upgrade FILE.ots (once, after a few hours); ots verify FILE.ots. Never deleted by the build."
           gh release upload proofs proof/* --repo "$REPO" --clobber
 
-      - name: Replace the test-build release
+      - name: Replace the test-build release (here, and in the public downloads repository)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REPO: ${{ github.repository }}
+          DL_TOKEN: ${{ secrets.DIVIORA_DOWNLOADS_TOKEN }}
         run: |
-          # Never delete the current downloads unless a new release can be created: probe first.
-          if PROBE=$(gh api -X POST "repos/$REPO/releases" -f tag_name="publish-probe-${{ github.run_number }}" -f name="probe" -F draft=true -q .id 2>probe.err); then
-            gh api -X DELETE "repos/$REPO/releases/$PROBE" || true
-          else
-            cat probe.err
-            echo "::error::GitHub refused to create releases with the workflow token, so the existing downloads were left untouched. Fix: repository Settings -> Actions -> General -> Workflow permissions -> 'Read and write permissions' -> Save, then re-run this job."
-            exit 1
-          fi
-          # Rollback: keep the build being replaced as "previous-build" (only one, no clutter).
-          NEW_V="0.3.${{ github.run_number }}"
-          if gh release download test-build --repo "$REPO" -D prev 2>/dev/null && [ -f prev/latest.json ]; then
-            OLD_V=$(python3 -c 'import json;print(json.load(open("prev/latest.json"))["version"])')
-            OLD_SHA=$(gh release view test-build --repo "$REPO" --json targetCommitish -q .targetCommitish)
-            if [ "$OLD_V" != "$NEW_V" ]; then
-              sed -i 's#/releases/download/test-build/#/releases/download/previous-build/#g' prev/latest.json
-              gh api "repos/$REPO/releases?per_page=100" -q '.[] | select(.tag_name=="previous-build") | .id' |
-                while read -r id; do gh api -X DELETE "repos/$REPO/releases/$id" || true; done
-              gh api -X DELETE "repos/$REPO/git/refs/tags/previous-build" || true
-              # (Tagged at this commit: the build token may not tag older commits. The notes link
-              # the source of the previous version.)
-              gh release create previous-build prev/* --repo "$REPO" --prerelease --target "${{ github.sha }}" \
-                --title "Previous build $OLD_V (rollback)" \
-                --notes "The build before the current test build. Diviora's \"Roll back to previous version\" installs this one. Source code of this version: https://github.com/$REPO/tree/$OLD_SHA" \
-                || echo "::warning::could not keep the previous build for rollback"
-              gh release edit previous-build --repo "$REPO" --draft=false --prerelease || true
+          publish() {
+            rm -rf prev
+            # Never delete the current downloads unless a new release can be created: probe first.
+            if PROBE=$(gh api -X POST "repos/$REPO/releases" -f tag_name="publish-probe-${{ github.run_number }}" -f name="probe" -F draft=true -q .id 2>probe.err); then
+              gh api -X DELETE "repos/$REPO/releases/$PROBE" || true
+            else
+              cat probe.err
+              echo "::error::GitHub refused to create releases in $REPO, so its existing downloads were left untouched. Fix: for this repository, Settings -> Actions -> General -> Workflow permissions -> 'Read and write permissions'; for the downloads repository, the DIVIORA_DOWNLOADS_TOKEN secret must be a token with Contents: Read and write on it. Then re-run this job."
+              exit 1
             fi
+            # Rollback: keep the build being replaced as "previous-build" (only one, no clutter).
+            NEW_V="0.3.${{ github.run_number }}"
+            if gh release download test-build --repo "$REPO" -D prev 2>/dev/null && [ -f prev/latest.json ]; then
+              OLD_V=$(python3 -c 'import json;print(json.load(open("prev/latest.json"))["version"])')
+              OLD_SHA=$(gh release view test-build --repo "$REPO" --json name -q .name | grep -o '[0-9a-f]\{7\})' | tr -d ')')
+              if [ "$OLD_V" != "$NEW_V" ]; then
+                sed -i 's#/releases/download/test-build/#/releases/download/previous-build/#g' prev/latest.json
+                gh api "repos/$REPO/releases?per_page=100" -q '.[] | select(.tag_name=="previous-build") | .id' |
+                  while read -r id; do gh api -X DELETE "repos/$REPO/releases/$id" || true; done
+                gh api -X DELETE "repos/$REPO/git/refs/tags/previous-build" || true
+                # (Tagged at this commit: the build token may not tag older commits. The notes link
+                # the source of the previous version.)
+                gh release create previous-build prev/* --repo "$REPO" --prerelease $TARGET_ARGS \
+                  --title "Previous build $OLD_V (rollback)" \
+                  --notes "The build before the current test build. Diviora's \"Roll back to previous version\" installs this one. Built from commit $OLD_SHA" \
+                  || echo "::warning::could not keep the previous build for rollback"
+                gh release edit previous-build --repo "$REPO" --draft=false --prerelease || true
+              fi
+            fi
+            # Remove every earlier test-build release, drafts included (a draft has no tag).
+            gh api "repos/$REPO/releases?per_page=100" -q '.[] | select(.tag_name=="test-build") | .id' |
+              while read -r id; do gh api -X DELETE "repos/$REPO/releases/$id" || true; done
+            gh api -X DELETE "repos/$REPO/git/refs/tags/test-build" || true
+            gh release create test-build out/* --repo "$REPO" --prerelease \
+              $TARGET_ARGS \
+              --title "Test build 0.3.${{ github.run_number }} (${GITHUB_REF_NAME}, ${GITHUB_SHA::7})" \
+              --notes "Latest automatic test build. Windows: run Diviora-Setup-windows-x64.exe (if SmartScreen warns: More info → Run anyway). Android: install Diviora-android-test.apk (allow installing unknown apps). How to check everything: docs/ACCEPTANCE_TESTS.md. Not for distribution to users."
+            # Make sure it is published (not left as a draft) and points at this build.
+            gh release edit test-build --repo "$REPO" --draft=false --prerelease
+            gh release view test-build --repo "$REPO" --json isDraft,assets -q '"draft=\(.isDraft) assets=\([.assets[].name] | join(","))"'
+            if [ "$PUBLIC" = 1 ]; then
+              for i in 1 2 3 4 5 6; do
+                curl -sfL "https://github.com/$REPO/releases/download/test-build/latest.json" | grep '"version"' && break
+                sleep 10
+              done
+            fi
+          }
+          # 1) This (private) repository: the developer's own copy, as before.
+          REPO="${{ github.repository }}" TARGET_ARGS="--target ${{ github.sha }}" PUBLIC=0 publish
+          # 2) The public downloads repository, where every installed app looks for updates.
+          if [ -n "$DL_TOKEN" ]; then
+            GH_TOKEN="$DL_TOKEN" REPO="MS2022Singh/diviora-downloads" TARGET_ARGS="" PUBLIC=1 publish
+          else
+            echo "::warning::Secret DIVIORA_DOWNLOADS_TOKEN is not set: the public downloads repository was not updated, so installed apps will not see this build."
           fi
-          # Remove every earlier test-build release, drafts included (a draft has no tag).
-          gh api "repos/$REPO/releases?per_page=100" -q '.[] | select(.tag_name=="test-build") | .id' |
-            while read -r id; do gh api -X DELETE "repos/$REPO/releases/$id" || true; done
-          gh api -X DELETE "repos/$REPO/git/refs/tags/test-build" || true
-          gh release create test-build out/* --repo "$REPO" --prerelease \
-            --target "${{ github.sha }}" \
-            --title "Test build 0.3.${{ github.run_number }} (${GITHUB_REF_NAME}, ${GITHUB_SHA::7})" \
-            --notes "Latest automatic test build. Windows: run Diviora-Setup-windows-x64.exe (if SmartScreen warns: More info → Run anyway). Android: install Diviora-android-test.apk (allow installing unknown apps). How to check everything: docs/ACCEPTANCE_TESTS.md. Not for distribution to users."
-          # Make sure it is published (not left as a draft) and points at this build.
-          gh release edit test-build --repo "$REPO" --draft=false --prerelease
-          gh release view test-build --repo "$REPO" --json isDraft,assets -q '"draft=\(.isDraft) assets=\([.assets[].name] | join(","))"'
-          for i in 1 2 3 4 5 6; do
-            curl -sfL "https://github.com/$REPO/releases/download/test-build/latest.json" | grep '"version"' && break
-            sleep 10
-          done

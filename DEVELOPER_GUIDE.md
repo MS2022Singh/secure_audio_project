@@ -169,3 +169,13 @@ Developer panel → Security → **Approved developer devices**.
 3. To switch the limit on in the app, the file must be in the build as `src-tauri/developer_devices.txt` (with your public key set as `DIVIORA_SIGNING_PUBKEY`). From then on, a device not on the list is refused before the password is checked, and you get the alert "Developer login tried on an unapproved device".
 
 To remove a device: save a new list without it and build it into the next version (a newer list replaces older ones everywhere). On Android, the Device ID changes if the app is uninstalled or its data cleared: add the new ID.
+
+## Public downloads repository (updates while the source is private)
+
+The source repository is private, so installed apps cannot read its releases. Every build is also published to the public repository **MS2022Singh/diviora-downloads**, which holds only the installers, the engine DLL, checksums and the update file (`latest.json`): no source code and no configuration. All app versions from 0.3.89 on look for updates there.
+
+One-time setup by the developer:
+1. Create the public repository `diviora-downloads` on GitHub (tick "Add a README file" so it is not empty).
+2. Create a fine-grained personal access token: GitHub → Settings → Developer settings → Fine-grained tokens → Generate new token. Repository access: *Only select repositories* → `diviora-downloads`. Permissions → Repository → **Contents: Read and write**. Set an expiry and renew it before it ends.
+3. In this (private) repository: Settings → Secrets and variables → Actions → New repository secret, name `DIVIORA_DOWNLOADS_TOKEN`, value: the token.
+4. Re-run the latest build (or push a change). Then install that version by hand once on each device (older versions still look in the private repository); from then on updates arrive automatically.
