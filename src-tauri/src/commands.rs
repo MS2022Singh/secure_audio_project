@@ -1463,14 +1463,13 @@ pub async fn youtube_open(url: String) -> Result<serde_json::Value, String> {
     require_access()?;
     tauri::async_runtime::spawn_blocking(move || {
         *YT_PROGRESS.lock().unwrap() = (0, 0);
-        let s = crate::youtube::resolve(&url)?;
         let path = media_cache_file("youtube.m4a");
         if let Some(d) = path.parent() {
             let _ = fs::remove_dir_all(d);
             fs::create_dir_all(d).map_err(|e| e.to_string())?;
         }
         *MEDIA_CACHED.lock().unwrap() = None;
-        crate::youtube::download_audio(&s, &path, |done, total| *YT_PROGRESS.lock().unwrap() = (done, total))?;
+        let s = crate::youtube::fetch_audio(&url, &path, |done, total| *YT_PROGRESS.lock().unwrap() = (done, total))?;
         *MEDIA_CACHED.lock().unwrap() = Some(path);
         Ok(serde_json::json!({ "title": s.title, "duration": s.duration, "video_url": s.video_url }))
     }).await.map_err(|e| e.to_string())?
@@ -1953,10 +1952,9 @@ pub async fn export_processed_media(name: String, data_b64: Option<String>, url:
                 if !lower.starts_with("https://") { return Err("Only https:// links can be downloaded.".into()); }
                 if crate::youtube::video_id(&u).is_some() {
                     // YouTube: its sound stream (AAC), read the way the phone player does.
-                    let s = crate::youtube::resolve(&u)?;
                     let tmp = diviora_client::state::client_dir().join("media_cache").join("convert.m4a");
                     if let Some(d) = tmp.parent() { fs::create_dir_all(d).map_err(|e| e.to_string())?; }
-                    crate::youtube::download_audio(&s, &tmp, |_, _| {})?;
+                    let s = crate::youtube::fetch_audio(&u, &tmp, |_, _| {})?;
                     let b = fs::read(&tmp).map_err(|e| e.to_string());
                     let _ = fs::remove_file(&tmp);
                     (b?, s.title)

@@ -86,7 +86,16 @@ fn agent() -> ureq::Agent {
     ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(15)).timeout_read(Duration::from_secs(30)).build()
 }
 
-fn ask_player(id: &str, c: &Client) -> Result<serde_json::Value, String> {
+/// A visitor ID like the one a browser gets (YouTube ties stream links to it).
+fn visitor_data() -> Option<String> {
+    let t = agent().get("https://www.youtube.com/sw.js_data")
+        .set("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36")
+        .call().ok()?.into_string().ok()?;
+    let v: serde_json::Value = serde_json::from_str(t.trim_start_matches(")]}'").trim()).ok()?;
+    v[0][2][0][0][13].as_str().filter(|s| !s.is_empty()).map(str::to_string)
+}
+
+fn ask_player(id: &str, c: &Client, visitor: Option<&str>) -> Result<serde_json::Value, String> {
     let mut client = if c.name == "IOS" {
         serde_json::json!({
             "clientName": c.name, "clientVersion": c.version,
@@ -104,15 +113,22 @@ fn ask_player(id: &str, c: &Client) -> Result<serde_json::Value, String> {
     for (k, v) in c.extra {
         client[*k] = v.clone();
     }
+    if let Some(vd) = visitor {
+        client["visitorData"] = serde_json::Value::String(vd.to_string());
+    }
     let body = serde_json::json!({
         "context": { "client": client },
         "videoId": id,
         "playbackContext": { "contentPlaybackContext": { "html5Preference": "HTML5_PREF_WANTS" } },
         "contentCheckOk": true, "racyCheckOk": true
     });
-    agent()
+    let mut req = agent()
         .post("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
-        .set("User-Agent", c.ua)
+        .set("User-Agent", c.ua);
+    if let Some(vd) = visitor {
+        req = req.set("X-Goog-Visitor-Id", vd);
+    }
+    req
         .set("X-YouTube-Client-Name", c.id)
         .set("X-YouTube-Client-Version", c.version)
         .set("Origin", "https://www.youtube.com")
@@ -166,75 +182,99 @@ pub fn pick(v: &serde_json::Value) -> Result<Streams, String> {
     })
 }
 
-/// Streams of a YouTube link.
+/// Streams of a YouTube link (first client that answers).
 pub fn resolve(link: &str) -> Result<Streams, String> {
     let id = video_id(link).ok_or("This is not a YouTube video link.")?;
+    let visitor = visitor_data();
     let mut last = String::from("YouTube did not answer.");
     for c in clients() {
-        match ask_player(&id, &c).and_then(|v| pick(&v)) {
-            Ok(mut s) => {
-                s.user_agent = c.ua.to_string();
-                // A stream the client may not fetch is refused at once: try the next client.
-                if probe(&s) { return Ok(s); }
-                last = "YouTube refused the sound stream.".into();
-            }
-            Err(e) => last = e,
+        match ask_player(&id, &c, visitor.as_deref()).and_then(|v| pick(&v)) {
+            Ok(mut s) => { s.user_agent = c.ua.to_string(); return Ok(s); }
+            Err(e) => last = format!("{}: {}", c.name, e),
         }
     }
     Err(last)
 }
 
-/// Can the first bytes of the sound stream be read?
-fn probe(s: &Streams) -> bool {
+/// One piece of the sound stream: with the `range` link parameter, else with a Range header.
+fn get_piece(a: &ureq::Agent, s: &Streams, from: u64, to: u64) -> Result<Vec<u8>, String> {
     let sep = if s.audio_url.contains('?') { '&' } else { '?' };
-    agent().get(&format!("{}{}range=0-1023", s.audio_url, sep)).set("User-Agent", &s.user_agent).call().is_ok()
+    let tries: [(String, Option<String>); 2] = [
+        (format!("{}{}range={}-{}", s.audio_url, sep, from, to), None),
+        (s.audio_url.clone(), Some(format!("bytes={}-{}", from, to))),
+    ];
+    let mut last = String::new();
+    for (url, header) in tries.iter() {
+        for attempt in 0..2 {
+            let mut req = a.get(url).set("User-Agent", &s.user_agent);
+            if let Some(h) = header { req = req.set("Range", h); }
+            match req.call() {
+                Ok(r) => {
+                    let mut buf = Vec::with_capacity((to - from + 1) as usize);
+                    r.into_reader().take(to - from + 2).read_to_end(&mut buf).map_err(|e| e.to_string())?;
+                    return Ok(buf);
+                }
+                Err(ureq::Error::Status(code, _)) => { last = format!("error {}", code); if code == 403 || code == 404 { break; } }
+                Err(e) => last = e.to_string(),
+            }
+            std::thread::sleep(Duration::from_millis(500 * (attempt + 1)));
+        }
+    }
+    Err(last)
 }
 
-/// Downloads the sound stream to `path` in pieces (YouTube slows down single large
-/// requests). `progress(done, total)`.
-pub fn download_audio(s: &Streams, path: &Path, mut progress: impl FnMut(u64, u64)) -> Result<(), String> {
+/// Loads the sound of a YouTube link into `path`, in pieces. If YouTube refuses a piece, the
+/// stream is asked for again with the next client and loading goes on from the same point.
+/// `progress(done, total)`. Returns the streams used.
+pub fn fetch_audio(link: &str, path: &Path, mut progress: impl FnMut(u64, u64)) -> Result<Streams, String> {
     const PIECE: u64 = 4 * 1024 * 1024;
     const MAX: u64 = 1024 * 1024 * 1024;
-    let total = s.audio_size;
-    if total > MAX {
-        return Err("The sound of this video is too large.".into());
-    }
+    let id = video_id(link).ok_or("This is not a YouTube video link.")?;
+    let visitor = visitor_data();
     let mut out = std::fs::File::create(path).map_err(|e| e.to_string())?;
     let a = agent();
     let mut done: u64 = 0;
-    loop {
-        let end = if total > 0 { (done + PIECE).min(total) - 1 } else { done + PIECE - 1 };
-        let sep = if s.audio_url.contains('?') { '&' } else { '?' };
-        let url = format!("{}{}range={}-{}", s.audio_url, sep, done, end);
-        let mut tries = 0;
-        let resp = loop {
-            match a.get(&url).set("User-Agent", &s.user_agent).call() {
-                Ok(r) => break r,
-                Err(e) if tries < 3 => {
-                    tries += 1;
-                    let _ = e;
-                    std::thread::sleep(Duration::from_millis(600 * tries));
-                }
-                Err(ureq::Error::Status(code, _)) => return Err(format!("YouTube refused the sound stream (error {}).", code)),
-                Err(e) => return Err(format!("The sound stream stopped: {}", e)),
-            }
+    let mut notes: Vec<String> = Vec::new();
+    let mut used: Option<Streams> = None;
+    for c in clients() {
+        let mut s = match ask_player(&id, &c, visitor.as_deref()).and_then(|v| pick(&v)) {
+            Ok(s) => s,
+            Err(e) => { notes.push(format!("{}: {}", c.name, e)); continue; }
         };
-        let mut buf = Vec::with_capacity(PIECE as usize);
-        resp.into_reader().take(PIECE + 1).read_to_end(&mut buf).map_err(|e| e.to_string())?;
-        if buf.is_empty() {
-            break;
+        s.user_agent = c.ua.to_string();
+        // Another client may offer the same sound with another size: only continue a
+        // partly loaded stream with the same one.
+        if done > 0 && used.as_ref().is_some_and(|u| u.audio_size != s.audio_size) {
+            notes.push(format!("{}: different stream", c.name));
+            continue;
         }
-        out.write_all(&buf).map_err(|e| e.to_string())?;
-        done += buf.len() as u64;
-        progress(done, total);
-        if (total > 0 && done >= total) || (total == 0 && (buf.len() as u64) < PIECE) || done > MAX {
-            break;
+        let total = s.audio_size;
+        if total > MAX { return Err("The sound of this video is too large.".into()); }
+        let mut failed = None;
+        loop {
+            let end = if total > 0 { (done + PIECE).min(total) - 1 } else { done + PIECE - 1 };
+            match get_piece(&a, &s, done, end) {
+                Ok(buf) if buf.is_empty() => break,
+                Ok(buf) => {
+                    let n = buf.len().min((end - done + 1) as usize);
+                    out.write_all(&buf[..n]).map_err(|e| e.to_string())?;
+                    done += n as u64;
+                    progress(done, total);
+                    if (total > 0 && done >= total) || (total == 0 && (n as u64) < PIECE) || done > MAX { break; }
+                }
+                Err(e) => { failed = Some(e); break; }
+            }
+        }
+        used = Some(s);
+        match failed {
+            None if done > 0 => return Ok(used.unwrap()),
+            None => notes.push(format!("{}: empty stream", c.name)),
+            Some(e) => notes.push(format!("{}: refused at {:.1} of {:.1} MB ({})", c.name, done as f64 / 1_048_576.0,
+                                            total as f64 / 1_048_576.0, e)),
         }
     }
-    if done == 0 {
-        return Err("The sound stream was empty.".into());
-    }
-    Ok(())
+    Err(format!("YouTube refused the sound stream [{}]{}.", notes.join("; "),
+        if visitor.is_none() { "; no visitor ID" } else { "" }))
 }
 
 #[cfg(test)]

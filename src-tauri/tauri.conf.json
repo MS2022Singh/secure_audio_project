@@ -18,7 +18,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self' 'unsafe-inline' data: blob:; connect-src ipc: http://ipc.localhost; img-src 'self' data: blob:; media-src 'self' data: blob: https:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src https://www.youtube-nocookie.com https://www.youtube.com",
+      "csp": "default-src 'self' 'unsafe-inline' data: blob:; connect-src ipc: http://ipc.localhost; img-src 'self' data: blob:; media-src 'self' data: blob: https:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src https://www.youtube-nocookie.com https://www.youtube.com https://www.instagram.com",
       "dangerousDisableAssetCspModification": true
     }
   },

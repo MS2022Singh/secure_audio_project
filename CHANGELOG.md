@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased — YouTube sound refusals, Instagram embeds
+
+- Phone YouTube sound: a visitor ID is fetched first (YouTube ties stream links to it); each piece is tried with the range parameter and then with a Range header; if YouTube refuses a piece, the stream is asked for again with the next client and loading continues from the same point. The developer sees which client was refused at which point.
+- Instagram embeds were blocked by the app's content security policy (net::ERR_BLOCKED_BY_CSP): instagram.com is now allowed as a frame source.
+
 ## Unreleased — phone YouTube more reliable
 
 - Phone YouTube links: the picture now plays in YouTube's own embedded player (muted) and the sound through Diviora, kept in step through the player's state messages (play, pause, seek, buffering; drift corrected). Before, the phone's WebView could be refused YouTube's direct picture stream and fell back to unprocessed sound.
