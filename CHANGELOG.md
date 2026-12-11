@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased — links from other sites, inspector, resolver
+
+- Links from YouTube and other sites play through Diviora on phones and PCs (configuration + watermark): new link readers for Vimeo, Dailymotion, SoundCloud, X (Twitter), Reddit, Streamable, archive.org, public Instagram posts, and any page that names its video or audio. HLS streams (.m3u8: transport stream, fragmented MP4, raw AAC/MP3 parts, AES-128 encryption) are joined into one sound file; seeking works in all of them. The picture plays muted where the device can show it, otherwise the sound plays alone.
+- PC: yt-dlp (public domain) as second reader for sites the built-in readers do not know; downloaded from its official release when first needed, checked against the published SHA-256 list, refreshed weekly.
+- Developer inspector (Security → Link & service inspector): checks each YouTube method, the site readers, the Instagram player, the update channel, yt-dlp, the signing key and the device list; tests any pasted link end to end. No configuration data is read or sent.
+- Automatic resolver: the YouTube method that worked is remembered and tried first next time.
+- Developer exports and the converter accept the same links.
+- Every build runs a live check of the readers (report in the build log).
+
 ## Unreleased — YouTube sound refusals, Instagram embeds
 
 - Phone YouTube sound: a visitor ID is fetched first (YouTube ties stream links to it); each piece is tried with the range parameter and then with a Range header; if YouTube refuses a piece, the stream is asked for again with the next client and loading continues from the same point. The developer sees which client was refused at which point.

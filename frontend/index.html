@@ -654,6 +654,16 @@
                     </div>
                     <input type="file" id="fileSigningBackup" style="display:none;" accept=".dvrkey" />
                 </div>
+                <div class="card" id="cardDevInspector">
+                    <h3 style="margin: 0 0 12px 0;">🩺 Link &amp; service inspector</h3>
+                    <p style="font-size: 12.5px; color: var(--text-muted); margin: 0 0 12px 0; line-height: 1.5;">Checks everything outside Diviora that links, updates and developer access depend on (each YouTube method, the other site readers, the Instagram player, the update channel, your signing key and device list) and says what works and what broke. The resolver already switches to a working YouTube method by itself and remembers it. Optionally paste any link to test it end to end. Nothing about your configuration is read or sent.</p>
+                    <input type="text" id="txtInspectLink" placeholder="Optional: a link to test (https://…)" style="margin-bottom: 10px;" />
+                    <div style="display:flex; gap:10px; flex-wrap: wrap; margin-bottom: 10px;">
+                        <button class="btn-outline-green" id="btnDevInspect">🩺 Run the inspector</button>
+                        <button class="btn-dark win-only" id="btnDevYtdlp">⬇ Install / update yt-dlp (PC link reader)</button>
+                    </div>
+                    <div id="lblInspectReport" style="font-size: 12.5px; line-height: 1.6; word-break: break-word;"></div>
+                </div>
                 <div class="card" id="cardDevDevices">
                     <h3 style="margin: 0 0 12px 0;">📱 Approved developer devices</h3>
                     <p style="font-size: 12.5px; color: var(--text-muted); margin: 0 0 12px 0; line-height: 1.5;">Only the devices on this list can open the developer panel, whatever password is typed; other devices are refused before the password is checked, and you get an alert. You choose how many devices are allowed. The list is signed with your signing key, so nobody can add a device to it. Each device's ID is shown on its login screen. One device per line: Device ID, then a label (e.g. <i>DIVIORA-HWID-… Phone 2</i>).</p>
@@ -1761,6 +1771,7 @@
             }
             function closeMedia() {
                 stopYtSync();
+                linkJob = null; linkMode = false;
                 detachDivioraSound();
                 vid.pause(); vid.removeAttribute('src'); vid.load(); vid.style.display = 'none';
                 yt.src = 'about:blank'; ytBox.style.display = 'none';
@@ -1783,6 +1794,8 @@
             // Phones: the picture plays muted here and its sound goes through the Diviora player
             // (configuration + watermark), kept in step with the picture.
             let viaDiviora = false, syncTimer = null, selfSeek = false;
+            // Links of other sites: the sound found and loaded by the link readers.
+            let linkJob = null, linkMode = false;
             const isMobileUi = () => document.body.classList.contains('mobile');
             async function prepareDivioraSound(file, url) {
                 const lp = document.getElementById('lblMediaProcessing');
@@ -1857,6 +1870,7 @@
             vid.addEventListener('pause', () => { mediaBusy = false; reportPlaying(); });
             vid.addEventListener('ended', () => { mediaBusy = false; reportPlaying(); });
             vid.addEventListener('error', () => {
+                if (linkMode && viaDiviora && vid.getAttribute('src')) { linkSoundOnly(linkMode.title); return; }
                 detachDivioraSound();
                 const ytId = mediaUrl && youTubeId(mediaUrl);
                 if (ytId && /googlevideo\.com/.test(vid.getAttribute('src') || '')) {
@@ -1952,6 +1966,45 @@
                     lp.innerText = isDevUi() ? ('⚠ ' + e + ' Playing in YouTube\'s own player (sound not processed).') : '';
                 }
             }
+            function linkSoundOnly(title) {
+                // No picture this device can show: the sound alone, through Diviora.
+                clearInterval(syncTimer); syncTimer = null;
+                vid.removeAttribute('src'); vid.load(); vid.style.display = 'none';
+                invokeCmd('video_audio', { action: 'play', at: 0 }).catch(() => {});
+                mediaBusy = true; reportPlaying();
+                document.getElementById('lblMediaProcessing').innerText = '♪ ' + (title || 'Playing') + ' (sound only)';
+            }
+            async function startLink(u, fallback) {
+                const lp = document.getElementById('lblMediaProcessing');
+                lp.style.color = 'var(--text-muted)';
+                await stopAudioPlayer();
+                detachDivioraSound();
+                ytBox.style.display = 'none'; yt.src = 'about:blank';
+                const job = {}; linkJob = job;
+                lp.innerText = '⏳ Finding the media…';
+                const prog = setInterval(async () => {
+                    try { const [d, t] = await invokeCmd('youtube_progress');
+                          if (d > 0 && linkJob === job) lp.innerText = t > 0 ? `⏳ Loading the sound… ${Math.round(d * 100 / t)}%` : `⏳ Loading the sound… ${(d / 1048576).toFixed(1)} MB`; } catch (e) {}
+                }, 500);
+                try {
+                    const r = await invokeCmd('link_open', { url: u });
+                    clearInterval(prog);
+                    if (linkJob !== job) return;
+                    lp.innerText = '';
+                    viaDiviora = true; linkMode = { title: r.title };
+                    if (r.play_url) {
+                        vid.muted = true; vid.src = r.play_url; vid.style.display = 'block';
+                        try { await vid.play(); } catch (e) {}
+                    } else linkSoundOnly(r.title);
+                    showProcessing();
+                } catch (e) {
+                    clearInterval(prog);
+                    if (linkJob !== job) return;
+                    linkJob = null;
+                    lp.innerText = isDevUi() ? '⚠ ' + e : (fallback ? '' : '✖ This link could not be played here.');
+                    if (fallback) fallback();
+                }
+            }
             document.getElementById('btnPlayUrl').addEventListener('click', async () => {
                 const u = document.getElementById('txtMediaUrl').value.trim();
                 if (!/^https:\/\//i.test(u)) { alert("Paste a link that starts with https://"); return; }
@@ -1959,14 +2012,18 @@
                 mediaFile = null; mediaUrl = u;
                 const ig = u.match(/^https:\/\/(?:www\.)?instagram\.com\/(reels?|p|tv)\/([A-Za-z0-9_-]{5,40})/i);
                 if (ig) {
-                    // Instagram's own embedded player (its sound cannot be reached by Diviora on a phone).
+                    // Instagram: its sound through Diviora when the post's media can be read
+                    // (public posts); else Instagram's own embedded player.
+                    await startLink(u, () => instagramEmbed(ig));
+                    return;
+                }
+                async function instagramEmbed(ig) {
                     await stopAudioPlayer();
                     const kind = ig[1].toLowerCase().startsWith('reel') ? 'reel' : ig[1].toLowerCase();
                     yt.src = 'https://www.instagram.com/' + kind + '/' + encodeURIComponent(ig[2]) + '/embed';
                     ytBox.style.display = 'block';
                     mediaBusy = true; reportPlaying();
                     showProcessing();
-                    return;
                 }
                 const id = youTubeId(u);
                 if (id && /^[A-Za-z0-9_-]{6,20}$/.test(id) && isMobileUi()) {
@@ -1983,8 +2040,12 @@
                     ytBox.style.display = 'block';
                     mediaBusy = true; reportPlaying();
                     showProcessing();
-                } else {
+                } else if (/\.(mp4|m4v|mov|webm|mp3|m4a|aac|ogg|oga|opus|flac|wav)$/i.test(new URL(u).pathname)) {
                     await playVideoSrc(u);
+                } else {
+                    // A page / player link of another site (or an HLS stream): the link readers
+                    // find its sound for Diviora; failing that, the link is tried as it is.
+                    await startLink(u);
                 }
             });
             // Developer exports: processed sound (WAV) and processed video (WebM, recorded in real time).
@@ -2289,6 +2350,31 @@
             const id = e.currentTarget.dataset.id; if (!id) return;
             const ta = document.getElementById('txtDevDevices');
             if (!ta.value.includes(id)) ta.value = (ta.value.trim() ? ta.value.trim() + '\n' : '') + id + ' ' + (document.body.classList.contains('mobile') ? 'Phone' : 'PC');
+        });
+        document.getElementById('btnDevInspect').addEventListener('click', async (e) => {
+            const btn = e.currentTarget, out = document.getElementById('lblInspectReport');
+            btn.disabled = true; out.textContent = '⏳ Checking (up to a minute)…';
+            try {
+                const link = document.getElementById('txtInspectLink').value.trim();
+                const rows = await invokeCmd('link_inspect', { link: link || null });
+                out.innerHTML = '';
+                for (const [name, res] of rows) {
+                    const d = document.createElement('div');
+                    const b = document.createElement('b'); b.textContent = name + ': ';
+                    d.appendChild(b); d.appendChild(document.createTextNode(res));
+                    d.style.color = res.startsWith('✖') ? 'var(--danger, #e5484d)' : '';
+                    out.appendChild(d);
+                }
+            } catch (err) { out.textContent = '✖ ' + err; }
+            btn.disabled = false;
+        });
+        document.getElementById('btnDevYtdlp').addEventListener('click', async (e) => {
+            const btn = e.currentTarget; btn.disabled = true;
+            const out = document.getElementById('lblInspectReport');
+            out.textContent = '⏳ Downloading yt-dlp from its official release and checking it…';
+            try { out.textContent = '✔ yt-dlp ready: ' + await invokeCmd('ytdlp_install'); }
+            catch (err) { out.textContent = '✖ ' + err; }
+            btn.disabled = false;
         });
         document.getElementById('btnDevSaveDevices').addEventListener('click', async () => {
             const devices = document.getElementById('txtDevDevices').value.split('\n').map(l => l.trim()).filter(Boolean)

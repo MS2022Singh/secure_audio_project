@@ -179,3 +179,12 @@ One-time setup by the developer:
 2. Create a fine-grained personal access token: GitHub → Settings → Developer settings → Fine-grained tokens → Generate new token. Repository access: *Only select repositories* → `diviora-downloads`. Permissions → Repository → **Contents: Read and write**. Set an expiry and renew it before it ends.
 3. In this (private) repository: Settings → Secrets and variables → Actions → New repository secret, name `DIVIORA_DOWNLOADS_TOKEN`, value: the token.
 4. Re-run the latest build (or push a change). Then install that version by hand once on each device (older versions still look in the private repository); from then on updates arrive automatically.
+
+## Links from other sites, inspector and resolver
+
+- The video player's link box takes page links of YouTube and other sites. Readers (src-tauri/src/links.rs): Vimeo, Dailymotion, SoundCloud, X, Reddit, Streamable, archive.org, public Instagram posts, and a general page reader (meta tags, video/audio tags, player data). HLS (.m3u8) streams are joined into one sound file (TS → AAC/MP3, fMP4, packed audio, AES-128).
+- The sound is loaded into the app's storage and played by the Diviora player (configuration + watermark); the picture plays muted and kept in step, or the sound plays alone where the picture cannot be shown.
+- PC fallback: yt-dlp (src-tauri/src/ytdlp.rs), downloaded from its official release and checked against SHA2-256SUMS, refreshed weekly.
+- Not possible: DRM services, live streams, posts needing a login.
+- Inspector: developer panel → Security → Link & service inspector (command `link_inspect`, developer only). The YouTube method that worked is remembered (link_memory.json in the client folder) and tried first.
+- CI step "Live check of the link readers" runs `cargo test --lib live_sites -- --ignored --nocapture` (report only).

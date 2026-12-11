@@ -57,6 +57,40 @@ fn clients() -> Vec<Client> {
     ]
 }
 
+fn label(c: &Client) -> String { format!("{} {}", c.name, c.version) }
+
+/// Clients in order, the one that worked last time first (the resolver's memory).
+fn ordered_clients() -> Vec<Client> {
+    let mut v = clients();
+    if let Some(r) = crate::links::remembered("youtube_client") {
+        if let Some(i) = v.iter().position(|c| label(c) == r) {
+            let c = v.remove(i);
+            v.insert(0, c);
+        }
+    }
+    v
+}
+
+/// Inspector: whether each YouTube method still works (a short public test video; only the
+/// first 64 KB of its sound are loaded).
+pub fn inspect() -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let visitor = visitor_data();
+    out.push(("visitor ID".to_string(), if visitor.is_some() { "✔ received".into() } else { "✖ not received (YouTube may refuse streams)".into() }));
+    let a = agent();
+    for c in clients() {
+        let r = ask_player("jNQXAC9IVRw", &c, visitor.as_deref()).and_then(|v| pick(&v)).and_then(|mut s| {
+            s.user_agent = c.ua.to_string();
+            let b = get_piece(&a, &s, 0, 65535).map_err(|e| format!("sound stream refused ({})", e))?;
+            if b.len() < 1024 { return Err("sound stream empty".into()); }
+            Ok(())
+        });
+        out.push((label(&c), match r { Ok(()) => "✔ works".into(), Err(e) => format!("✖ {}", e) }));
+    }
+    out.push(("method used first".into(), crate::links::remembered("youtube_client").unwrap_or_else(|| "(none yet)".into())));
+    out
+}
+
 /// The 11-character video ID of a YouTube link, if it is one.
 pub fn video_id(link: &str) -> Option<String> {
     let l = link.trim();
@@ -187,7 +221,7 @@ pub fn resolve(link: &str) -> Result<Streams, String> {
     let id = video_id(link).ok_or("This is not a YouTube video link.")?;
     let visitor = visitor_data();
     let mut last = String::from("YouTube did not answer.");
-    for c in clients() {
+    for c in ordered_clients() {
         match ask_player(&id, &c, visitor.as_deref()).and_then(|v| pick(&v)) {
             Ok(mut s) => { s.user_agent = c.ua.to_string(); return Ok(s); }
             Err(e) => last = format!("{}: {}", c.name, e),
@@ -236,7 +270,7 @@ pub fn fetch_audio(link: &str, path: &Path, mut progress: impl FnMut(u64, u64)) 
     let mut done: u64 = 0;
     let mut notes: Vec<String> = Vec::new();
     let mut used: Option<Streams> = None;
-    for c in clients() {
+    for c in ordered_clients() {
         let mut s = match ask_player(&id, &c, visitor.as_deref()).and_then(|v| pick(&v)) {
             Ok(s) => s,
             Err(e) => { notes.push(format!("{}: {}", c.name, e)); continue; }
@@ -267,7 +301,7 @@ pub fn fetch_audio(link: &str, path: &Path, mut progress: impl FnMut(u64, u64)) 
         }
         used = Some(s);
         match failed {
-            None if done > 0 => return Ok(used.unwrap()),
+            None if done > 0 => { crate::links::remember("youtube_client", &label(&c)); return Ok(used.unwrap()) }
             None => notes.push(format!("{}: empty stream", c.name)),
             Some(e) => notes.push(format!("{}: refused at {:.1} of {:.1} MB ({})", c.name, done as f64 / 1_048_576.0,
                                             total as f64 / 1_048_576.0, e)),

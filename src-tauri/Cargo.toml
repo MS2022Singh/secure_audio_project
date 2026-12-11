@@ -23,6 +23,10 @@ rodio = "0.17"
 rusty_mp3 = "1.2"
 # In-app update download (Android) and YouTube streams (rustls with bundled root certificates).
 ureq = { version = "2", features = ["json"] }
+# Links: page / player data (regex), AES-128 HLS segments (aes + cbc).
+regex = "1"
+aes = "0.8"
+cbc = { version = "0.1", features = ["alloc"] }
 symphonia = { version = "0.5", default-features = false, features = ["isomp4", "aac", "mp3", "wav", "flac", "ogg", "vorbis", "pcm"] }
 walkdir = "2.4"
 sha2 = "0.10"

@@ -1475,6 +1475,94 @@ pub async fn youtube_open(url: String) -> Result<serde_json::Value, String> {
     }).await.map_err(|e| e.to_string())?
 }
 
+/// A link from YouTube or another site (page link, player link or direct media link): finds
+/// its sound (and a picture for the in-app player), loads the sound into the app's storage for
+/// the Diviora player. Returns title, site and the picture link ("" = sound only).
+#[tauri::command]
+pub async fn link_open(url: String) -> Result<serde_json::Value, String> {
+    require_access()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        *YT_PROGRESS.lock().unwrap() = (0, 0);
+        let stem = media_cache_file("link.media").with_extension("");
+        if let Some(d) = stem.parent() {
+            let _ = fs::remove_dir_all(d);
+            fs::create_dir_all(d).map_err(|e| e.to_string())?;
+        }
+        *MEDIA_CACHED.lock().unwrap() = None;
+        let (f, path) = crate::links::open(&url, &stem, &mut |done, total| *YT_PROGRESS.lock().unwrap() = (done, total))?;
+        *MEDIA_CACHED.lock().unwrap() = Some(path);
+        Ok(serde_json::json!({ "title": f.title, "site": f.site, "play_url": f.play_url, "youtube": matches!(f.audio, crate::links::Audio::YouTube(_)) }))
+    }).await.map_err(|e| e.to_string())?
+}
+
+/// Developer inspector: checks everything outside Diviora that links, updates and developer
+/// access depend on, and says what works and what broke. No configuration data is read or sent.
+#[tauri::command]
+pub async fn link_inspect(link: Option<String>) -> Result<Vec<(String, String)>, String> {
+    require_developer()?;
+    let mut out: Vec<(String, String)> = Vec::new();
+    let link = link.map(|l| l.trim().to_string()).filter(|l| !l.is_empty());
+    let checks = tauri::async_runtime::spawn_blocking(move || {
+        let mut out: Vec<(String, String)> = Vec::new();
+        for (k, v) in crate::youtube::inspect() { out.push((format!("YouTube · {}", k), v)); }
+        let a = crate::links::agent();
+        let ig = a.get("https://www.instagram.com/embed.js").set("User-Agent", crate::links::BROWSER_UA).call();
+        out.push(("Instagram player".into(), match ig { Ok(_) => "✔ reachable".into(), Err(e) => format!("✖ {}", e.kind()) }));
+        for (name, l) in [("Vimeo reader", "https://vimeo.com/76979871"), ("archive.org reader", "https://archive.org/details/BigBuckBunny_124")] {
+            out.push((name.into(), match crate::links::resolve(&a, l) { Ok(f) => format!("✔ found \"{}\"", f.title), Err(e) => format!("✖ {}", e) }));
+        }
+        if let Some(l) = link {
+            let dir = diviora_client::state::client_dir().join("media_cache").join("inspect");
+            let _ = fs::create_dir_all(&dir);
+            let started = std::time::Instant::now();
+            let r = crate::links::open(&l, &dir.join("probe"), &mut |_, _| {});
+            out.push(("Your link".into(), match r {
+                Ok((f, p)) => {
+                    let n = fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
+                    let plays = crate::playback::symsource::SymSource::open(&p.display().to_string(), 0.0).is_ok()
+                        || fs::File::open(&p).ok().map(|f| rodio::Decoder::new(std::io::BufReader::new(f)).is_ok()).unwrap_or(false);
+                    format!("{} {} · \"{}\" · sound {:.1} MB in {:.0} s{} · picture {}", if plays { "✔" } else { "✖" }, f.site, f.title,
+                        n as f64 / 1_048_576.0, started.elapsed().as_secs_f64(), if plays { "" } else { " but the player cannot read it" },
+                        if f.play_url.is_empty() { "none (sound only)" } else { "yes" })
+                }
+                Err(e) => format!("✖ {}", e),
+            }));
+            let _ = fs::remove_dir_all(&dir);
+        }
+        let upd = diviora_client::server::get_json(UPDATE_MANIFEST);
+        out.push(("Update channel".into(), match upd {
+            Ok(m) => format!("✔ newest {} (this app {})", m.get("version").and_then(|v| v.as_str()).unwrap_or("?"), env!("CARGO_PKG_VERSION")),
+            Err(e) => format!("✖ {}", e),
+        }));
+        #[cfg(windows)]
+        out.push(("yt-dlp (PC link reader)".into(), match (crate::ytdlp::version(), crate::ytdlp::age_days()) {
+            (Some(v), Some(d)) => format!("✔ {} ({} day(s) old; refreshed weekly when used)", v, d),
+            _ => "not installed yet (installed when a link needs it, or with Install / update)".into(),
+        }));
+        out
+    }).await.map_err(|e| e.to_string())?;
+    out.extend(checks);
+    out.push(("Signing key".into(), if holds_build_signing_key() { "✔ this device holds the key built into this app".into() }
+        else if diviora_dsp::signing::built_in_key().is_none() { "– no signing key built into this app yet".into() }
+        else if signing_key().is_some() { "✖ this device's key is not the one built into this app".into() }
+        else { "– not on this device".into() }));
+    let d = crate::security::devices::current();
+    out.push(("Approved developer devices".into(), if crate::security::devices::enforced() {
+        format!("✔ enforced: {} of {} device(s)", d.as_ref().map(|l| l.devices.len()).unwrap_or(0), d.as_ref().map(|l| l.limit).unwrap_or(0))
+    } else { "– not enforced (no list built into this app)".into() }));
+    Ok(out)
+}
+
+/// PC: install or refresh yt-dlp (checked against its published checksum).
+#[tauri::command]
+pub async fn ytdlp_install() -> Result<String, String> {
+    require_developer()?;
+    #[cfg(windows)]
+    { return tauri::async_runtime::spawn_blocking(crate::ytdlp::install).await.map_err(|e| e.to_string())?; }
+    #[allow(unreachable_code)]
+    Err("yt-dlp is used on the PC only.".into())
+}
+
 /// How much of the YouTube sound has been loaded (bytes done, total; total 0 = unknown).
 #[tauri::command]
 pub fn youtube_progress() -> (u64, u64) {
@@ -1958,10 +2046,18 @@ pub async fn export_processed_media(name: String, data_b64: Option<String>, url:
                     let b = fs::read(&tmp).map_err(|e| e.to_string());
                     let _ = fs::remove_file(&tmp);
                     (b?, s.title)
+                } else if crate::links::is_direct_media(&u) && !u.contains(".m3u8") {
+                    let b = diviora_client::server::get_bytes(&u, 500 * 1024 * 1024)?;
+                    let n = u.rsplit('/').next().unwrap_or("media").split('?').next().unwrap_or("media").to_string();
+                    (b, n)
                 } else {
-                let b = diviora_client::server::get_bytes(&u, 500 * 1024 * 1024)?;
-                let n = u.rsplit('/').next().unwrap_or("media").split('?').next().unwrap_or("media").to_string();
-                (b, n)
+                    // A page / player link of another site: its sound, found by the link readers.
+                    let dir = diviora_client::state::client_dir().join("media_cache").join("convert");
+                    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+                    let r = crate::links::open(&u, &dir.join("convert"), &mut |_, _| {});
+                    let out = r.and_then(|(f, p)| fs::read(&p).map(|b| (b, f.title)).map_err(|e| e.to_string()));
+                    let _ = fs::remove_dir_all(&dir);
+                    out?
                 }
             }
             _ => return Err("Open a file or paste a link first.".into()),

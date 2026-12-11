@@ -53,6 +53,7 @@
       <li>Security alerts</li>
       <li>Test signal, Verify and Diagnosis</li>
       <li>Player features (phone and PC)</li>
+      <li>Link &amp; service inspector and automatic resolver</li>
       <li>Builds, updates and the downloads repository</li>
       <li>What is protected, and where it lives</li>
       <li>Troubleshooting</li>
@@ -219,13 +220,28 @@
   <li>Music player with seek, repeat, shuffle, speed, playlist and library. Plays WAV, MP3, FLAC, OGG, M4A/MP4 sound. Keeps playing when minimised on phones.</li>
   <li>Configuration changes are followed during a track (within about a second).</li>
   <li><b>Video &amp; URL player:</b> files and direct media links; on phones the sound goes through Diviora while the picture plays muted, kept in step.</li>
-  <li><b>YouTube on phones:</b> a YouTube link plays through Diviora (configuration + watermark). If YouTube refuses, it falls back to YouTube's own player, with unprocessed sound, and says so.</li>
-  <li>Instagram links play in Instagram's embedded player (not processed on phones; processed on PC by the system engine).</li>
+  <li><b>YouTube on phones:</b> a YouTube link plays through Diviora (configuration + watermark): the picture in YouTube's own player (muted), the sound loaded separately and kept in step. If YouTube refuses, it falls back to YouTube's own player, with unprocessed sound, and tells the developer why.</li>
+  <li><b>Links from other sites (phone and PC):</b> paste a page link and Diviora finds its sound and plays it through your configuration. Built-in readers: Vimeo, Dailymotion, SoundCloud, X (Twitter), Reddit, Streamable, archive.org, public Instagram posts, and any page that names its video or audio (most news, blog and media sites). HLS streams (.m3u8, also encrypted AES-128) are supported. The picture plays muted where the device can show it; otherwise the sound plays alone (shown as "sound only").</li>
+  <li><b>PC: yt-dlp as second reader.</b> When the built-in readers cannot read a link, the PC uses yt-dlp (public-domain tool, over 1,000 sites). It is downloaded from yt-dlp's official release the first time it is needed, checked against its published checksum, and refreshed weekly. Phones cannot run it.</li>
+  <li>Not possible: DRM-protected services (Netflix, Spotify, Prime Video…), live streams, and posts that need a login.</li>
+  <li>Instagram posts that are not public play in Instagram's embedded player (not processed on phones; processed on PC by the system engine).</li>
   <li><b>Developer-only downloads</b> (visible only after developer login): Download Processed Audio, Download processed audio / video in the video player.</li>
   <li>Diviora processes only what plays inside it on a phone; Android does not allow an ordinary app to process other apps' sound. On Windows the engine processes all system sound.</li>
 </ul>
 
-<h2>16. Builds, updates and the downloads repository</h2>
+
+<h2>16. Link &amp; service inspector and automatic resolver</h2>
+<ul>
+  <li><b>Where:</b> developer panel → Security → <b>Link &amp; service inspector</b>.</li>
+  <li><b>Run the inspector</b> checks, in about a minute: YouTube's visitor ID and each YouTube method (with a short public test video), the Vimeo and archive.org readers, the Instagram player, the update channel (newest version), yt-dlp on the PC, your signing key and the approved-device list. Each line says ✔ works or ✖ with the reason.</li>
+  <li><b>Test a link:</b> paste any link in the box before running: it is read, its sound loaded and checked that the player can decode it (time, size, picture yes/no).</li>
+  <li><b>Automatic resolver:</b> when a YouTube method is refused, the app moves on to the next one by itself, continues loading from the same point, and remembers the method that worked so it is tried first next time.</li>
+  <li><b>Install / update yt-dlp</b> (PC): refreshes the PC link reader at once (otherwise done weekly when used).</li>
+  <li><b>Every build</b> also runs a live check of the readers; its report is in the build log ("Live check of the link readers"). When a site changes, this shows it, and the reader is updated in the next version.</li>
+  <li>Nothing about your configuration is read or sent by the inspector.</li>
+</ul>
+
+<h2>17. Builds, updates and the downloads repository</h2>
 <ul>
   <li>Every change pushed to the project is built automatically (Windows installer, Android APK, engine DLL) and tested. A version number <code>0.3.&lt;build&gt;</code> is given.</li>
   <li>The build is published in two places: the private <b>secure_audio_project</b> (your copy) and the public <b>diviora-downloads</b> (only installers, the plain engine DLL, checksums and the update file).</li>
@@ -235,7 +251,7 @@
   <li><b>Build minutes:</b> GitHub gives private repositories a limited number of free build minutes per month (Windows minutes count double). If they run out, builds stop until the next month or until minutes are added in GitHub billing.</li>
 </ul>
 
-<h2>17. What is protected, and where it lives</h2>
+<h2>18. What is protected, and where it lives</h2>
 <table>
   <tr><th>Item</th><th>Where it is</th><th>Who can use it</th></tr>
   <tr><td>Your configuration</td><td>Encrypted on your devices; sealed in generated DLLs; encrypted per device when published</td><td>Only the engine/player. Never in the repository, downloads, logs or reports</td></tr>
@@ -248,7 +264,7 @@
   <tr><td>Plain engine DLL, installers</td><td>diviora-downloads (public)</td><td>Anyone; contain no developer data</td></tr>
 </table>
 
-<h2>18. Troubleshooting</h2>
+<h2>19. Troubleshooting</h2>
 <table>
   <tr><th>Problem</th><th>Cause</th><th>Solution</th></tr>
   <tr><td>Forgot the developer password</td><td>-</td><td>Log in with the <b>recovery key</b>, then change the password (section 3).</td></tr>
@@ -259,6 +275,9 @@
   <tr><td>"Signing the list needs your developer signing key on this device"</td><td>No signing key on this device</td><td>Create the key (once) on your main device, or Import backup on this one.</td></tr>
   <tr><td>Lost the signing key</td><td>-</td><td>Import backup with the passphrase. Without backup: create a new key, set the new public key in GitHub, publish a new version, lock the configuration again.</td></tr>
   <tr><td>Configuration plays normal sound after an update</td><td>Signing is enforced and the configuration is unsigned or signed with another key</td><td>Lock the configuration again from a device with the right signing key. Audio Diagnosis shows the signature state.</td></tr>
+  <tr><td>A link says "could not be played" / "no video or audio was found"</td><td>The site needs a login, uses DRM, is a live stream, or changed its page</td><td>Run the inspector with the link (developer sees the exact reason). On the PC, Install / update yt-dlp and try again. Report the site so its reader can be added or updated.</td></tr>
+  <tr><td>A YouTube method shows ✖ in the inspector</td><td>YouTube changed that method</td><td>Nothing to do while another method shows ✔ (the resolver uses it). If all show ✖, a new app version is needed.</td></tr>
+  <tr><td>Link plays "sound only"</td><td>The device cannot show that site's picture (e.g. HLS on the PC)</td><td>Expected; the sound still goes through your configuration.</td></tr>
   <tr><td>No update shown</td><td>Old app version (before 0.3.89) or the downloads token expired</td><td>Install the latest version once by hand from diviora-downloads → Releases; renew the token if needed.</td></tr>
   <tr><td>Phone: "Update failed: Unexpected update address"</td><td>App older than 0.3.89</td><td>Press <b>Copy link</b>, open it in Chrome, install. Later versions update normally.</td></tr>
   <tr><td>Windows: SmartScreen warning</td><td>Installer not code-signed (test builds)</td><td>More info → Run anyway.</td></tr>

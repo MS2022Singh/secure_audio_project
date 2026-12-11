@@ -69,6 +69,12 @@ jobs:
         working-directory: src-tauri
         run: cargo test --lib -- --test-threads=1
 
+      - name: Live check of the link readers (YouTube methods, other sites; report only)
+        working-directory: src-tauri
+        continue-on-error: true
+        timeout-minutes: 10
+        run: cargo test --lib live_sites -- --ignored --nocapture
+
       - uses: actions/setup-node@v4
         with:
           node-version: 20

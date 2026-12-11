@@ -18,6 +18,8 @@ pub struct SymSource {
     ch: u16,
     /// Frames still to drop after an accurate seek.
     skip: u64,
+    /// Seconds to drop by decoding, where the file cannot seek (e.g. ADTS sound from a link).
+    skip_secs: f64,
 }
 
 fn open_reader(path: &str) -> Result<(Box<dyn FormatReader>, u32, Box<dyn Decoder>), String> {
@@ -38,14 +40,15 @@ fn open_reader(path: &str) -> Result<(Box<dyn FormatReader>, u32, Box<dyn Decode
 impl SymSource {
     pub fn open(path: &str, start_at: f64) -> Result<SymSource, String> {
         let (mut format, track, mut dec) = open_reader(path)?;
-        let mut skip = 0;
+        let (mut skip, mut skip_secs) = (0, 0.0);
         if start_at > 0.05 {
-            if let Ok(s) = format.seek(SeekMode::Accurate, SeekTo::Time { time: Time::from(start_at), track_id: Some(track) }) {
-                skip = s.required_ts.saturating_sub(s.actual_ts);
+            match format.seek(SeekMode::Accurate, SeekTo::Time { time: Time::from(start_at), track_id: Some(track) }) {
+                Ok(s) => skip = s.required_ts.saturating_sub(s.actual_ts),
+                Err(_) => skip_secs = start_at,
             }
             dec.reset();
         }
-        let mut me = SymSource { format, dec, track, buf: Vec::new(), pos: 0, sr: 0, ch: 0, skip };
+        let mut me = SymSource { format, dec, track, buf: Vec::new(), pos: 0, sr: 0, ch: 0, skip, skip_secs };
         if !me.refill() { return Err("This file has no sound.".into()); }
         Ok(me)
     }
@@ -77,6 +80,10 @@ impl SymSource {
             self.buf.clear();
             self.buf.extend_from_slice(b.samples());
             self.pos = 0;
+            if self.skip_secs > 0.0 {
+                self.skip = (self.skip_secs * spec.rate as f64) as u64;
+                self.skip_secs = 0.0;
+            }
             if self.skip > 0 {
                 let frames = (self.buf.len() / ch as usize) as u64;
                 let drop = self.skip.min(frames);
@@ -105,11 +112,12 @@ impl Source for SymSource {
     fn total_duration(&self) -> Option<Duration> { None }
 }
 
-/// MP4-family file (ISO base media: "ftyp" box)?
+/// MP4-family file (ISO base media: "ftyp" box), or raw AAC (ADTS) sound from a link: read
+/// with this decoder (the other player decoder reads neither).
 pub fn is_mp4_file(path: &str) -> bool {
     let mut head = [0u8; 12];
     std::fs::File::open(path).ok().map(|mut f| { use std::io::Read; let _ = f.read(&mut head); });
-    &head[4..8] == b"ftyp"
+    &head[4..8] == b"ftyp" || (head[0] == 0xFF && (head[1] & 0xF6) == 0xF0)
 }
 
 #[cfg(test)]
