@@ -5,6 +5,8 @@
 //! * [`camilla`] – export them as CamillaDSP YAML.
 //! * [`ffi`]     – C ABI for the native Windows APO.
 
+#[macro_use]
+pub mod obf;
 pub mod analysis;
 pub mod camilla;
 pub mod engine;

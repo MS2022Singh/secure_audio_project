@@ -27,6 +27,25 @@ jobs:
         working-directory: windows-apo/build/Release
         run: .\apo_selftest.exe
 
+      - name: Configuration format stays hidden in the engine DLL (no keyword readable)
+        working-directory: windows-apo/build/Release
+        shell: pwsh
+        run: |
+          $dll = 'DivioraAPO.dll'
+          $bytes = [IO.File]::ReadAllBytes($dll)
+          # Pull ASCII runs of length >= 3 from the binary, like `strings`.
+          $sb = New-Object Text.StringBuilder; $runs = New-Object Collections.Generic.List[string]
+          foreach ($b in $bytes) { if ($b -ge 32 -and $b -lt 127) { [void]$sb.Append([char]$b) } else { if ($sb.Length -ge 3) { [void]$runs.Add($sb.ToString()) }; [void]$sb.Clear() } }
+          if ($sb.Length -ge 3) { [void]$runs.Add($sb.ToString()) }
+          $text = ($runs -join "`n")
+          # Keywords of the configuration language that must never ship as plain text.
+          $bad = 'DivioraWatermark','DivioraExtensions','DivioraFile','GraphicEQ','LoudnessCorrection',
+                 'Preamp:','Filter:','Channel:','Device:','Convolution:','regexSearch','sampleRate',
+                 'channelCount','deviceName','Equalizer APO'
+          $found = $bad | Where-Object { $text -match [regex]::Escape($_) }
+          if ($found) { Write-Error ("Configuration keyword(s) readable in $dll: " + ($found -join ', ')); exit 1 }
+          Write-Host "OK: no configuration keyword is readable in $dll."
+
       - name: Generated DLL self-test (sealed configuration used, config.dvr ignored, altered copy plays normally)
         shell: pwsh
         run: |

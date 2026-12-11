@@ -68,8 +68,8 @@ fn trace_explains_without_values() {
     let text: String = std::fs::read_to_string(format!("{}virtual_channels_config.txt", dir)).unwrap()
         .lines().filter(|l| l.trim() != "DivioraExtensions: on").map(|l| format!("{}\n", l)).collect();
     let cfg = eqapo::parse(&text, None);
-    assert!(cfg.trace.iter().any(|t| t.what.starts_with("Copy / mix") && !t.creates.is_empty()));
-    assert!(cfg.trace.iter().any(|t| t.what.starts_with("Select channels") && t.channels.contains(&"RLX".to_string())));
+    assert!(cfg.trace.iter().any(|t| t.what.starts_with("copy / mix") && !t.creates.is_empty()));
+    assert!(cfg.trace.iter().any(|t| t.what.starts_with("select channels") && t.channels.contains(&"RLX".to_string())));
     assert!(cfg.channel_names.starts_with(&["L".to_string(), "R".to_string()]) && cfg.channel_names.contains(&"CX".to_string()));
     for t in &cfg.trace {
         let all = format!("{} {:?} {:?} {:?}", t.what, t.channels, t.routes, t.creates);

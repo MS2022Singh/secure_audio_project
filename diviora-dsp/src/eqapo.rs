@@ -12,6 +12,32 @@ use std::sync::Arc;
 
 /// Equalizer APO channel order for up to 7.1: L R C SUB RL RR SL SR (more channels by number).
 pub const CHANNEL_NAMES: [&str; 8] = ["L", "R", "C", "SUB", "RL", "RR", "SL", "SR"];
+
+/// Command keywords as case-folded hashes only (see `obf`): no keyword text in the binary.
+mod kwh {
+    pub const IF: u64 = kw!("if");
+    pub const ELSEIF: u64 = kw!("elseif");
+    pub const ELSE: u64 = kw!("else");
+    pub const ENDIF: u64 = kw!("endif");
+    pub const EVAL: u64 = kw!("eval");
+    pub const PREAMP: u64 = kw!("preamp");
+    pub const FILTER: u64 = kw!("filter");
+    pub const CHANNEL: u64 = kw!("channel");
+    pub const DEVICE: u64 = kw!("device");
+    pub const COPY: u64 = kw!("copy");
+    pub const DELAY: u64 = kw!("delay");
+    pub const INCLUDE: u64 = kw!("include");
+    pub const WATERMARK: u64 = kw!("diviorawatermark");
+    pub const WATERMARKCLIP: u64 = kw!("diviorawatermarkclip");
+    pub const STAGE: u64 = kw!("stage");
+    pub const FILE: u64 = kw!("diviorafile");
+    pub const EXT: u64 = kw!("divioraextensions");
+    pub const GRAPHICEQ: u64 = kw!("graphiceq");
+    pub const CONVOLUTION: u64 = kw!("convolution");
+    pub const LOUDNESS: u64 = kw!("loudnesscorrection");
+    pub const VST: u64 = kw!("vst");
+    pub const CHANNELS_EQ: u64 = kw!("channels=");
+}
 pub const MAX_CHANNELS: usize = 32;
 
 /// What the configuration is being compiled for. `If:`, `Eval:` and backtick expressions
@@ -36,16 +62,16 @@ impl Context {
         let mut v = Vars::new();
         let n = |x: f64| Value::Num(x);
         let t = |x: &str| Value::Str(x.to_string());
-        v.insert("sampleRate".into(), n(self.sample_rate as f64));
-        v.insert("channelCount".into(), n(self.channels as f64));
-        v.insert("inputChannelCount".into(), n(self.channels as f64));
-        v.insert("outputChannelCount".into(), n(self.channels as f64));
-        v.insert("deviceName".into(), t(&self.device_name));
-        v.insert("connectionName".into(), t(&self.connection_name));
-        v.insert("deviceGuid".into(), t(&self.device_guid));
-        v.insert("deviceString".into(), t(&format!("{} {} {}", self.device_name, self.connection_name, self.device_guid)));
-        v.insert("stage".into(), t("pre-mix"));
-        v.insert("unofficial".into(), n(0.0));
+        v.insert(o!("sampleRate"), n(self.sample_rate as f64));
+        v.insert(o!("channelCount"), n(self.channels as f64));
+        v.insert(o!("inputChannelCount"), n(self.channels as f64));
+        v.insert(o!("outputChannelCount"), n(self.channels as f64));
+        v.insert(o!("deviceName"), t(&self.device_name));
+        v.insert(o!("connectionName"), t(&self.connection_name));
+        v.insert(o!("deviceGuid"), t(&self.device_guid));
+        v.insert(o!("deviceString"), t(&format!("{} {} {}", self.device_name, self.connection_name, self.device_guid)));
+        v.insert(o!("stage"), t("pre-mix"));
+        v.insert(o!("unofficial"), n(0.0));
         v
     }
 }
@@ -429,7 +455,7 @@ pub fn parse_with(text: &str, resolver: Option<IncludeResolver>, ctx: &Context) 
     cfg.channel_names = st.chans.all_names();
     cfg.device_channel_count = st.chans.device_channels();
     if !st.conds.is_empty() {
-        warn(&mut cfg, "config", 0, "If:", "missing EndIf: (block closed at end of file)");
+        warn(&mut cfg, "config", 0, &o!("conditional"), &o!("a conditional block was left open at end of file"));
     }
     cfg
 }
@@ -489,7 +515,7 @@ fn parse_into(
             continue;
         }
         let Some(colon) = line.find(':') else {
-            warn(cfg, file, lineno, line, "not an Equalizer APO command (missing ':')");
+            warn(cfg, file, lineno, line, o!("not a recognised command (missing ':')"));
             continue;
         };
         let cmd_full = line[..colon].trim();
@@ -498,20 +524,21 @@ fn parse_into(
         let cmd = cmd_full.split_whitespace().next().unwrap_or("").to_lowercase();
         let cmd = cmd.trim_end_matches(|c: char| c.is_ascii_digit()).to_string();
         let raw_args = line[colon + 1..].trim();
+        let cmdh = crate::obf::hs(&cmd);
 
         // Conditional blocks, evaluated for the real output (sample rate, channels, device).
-        match cmd.as_str() {
-            "if" => {
+        match cmdh {
+            kwh::IF => {
                 let parent = st.active();
                 let v = if parent { cond_value(raw_args, st, cfg, file, lineno, line) } else { false };
                 st.conds.push(Cond { parent_active: parent, taken: v, active: v });
                 cfg.trace.push(TraceLine { file: file.to_string(), line: lineno, kind: "control",
-                    what: format!("If: condition is {} for this device/stream, so the block {}", if v { "TRUE" } else { "FALSE" }, if v { "applies" } else { "is skipped" }),
+                    what: format!("{} {} {}", o!("condition is"), if v { "TRUE" } else { "FALSE" }, if v { o!("for this device/stream, so the block applies") } else { o!("for this device/stream, so the block is skipped") }),
                     channels: vec![], routes: vec![], creates: vec![], device: device_label(&st.device) });
                 continue;
             }
-            "elseif" => {
-                let Some(top) = st.conds.last() else { warn(cfg, file, lineno, line, "ElseIf: without If:"); continue };
+            kwh::ELSEIF => {
+                let Some(top) = st.conds.last() else { warn(cfg, file, lineno, line, o!("ElseIf: without If:")); continue };
                 let (parent, taken) = (top.parent_active, top.taken);
                 let v = if parent && !taken { cond_value(raw_args, st, cfg, file, lineno, line) } else { false };
                 let top = st.conds.last_mut().unwrap();
@@ -519,15 +546,15 @@ fn parse_into(
                 top.taken |= v;
                 continue;
             }
-            "else" => {
+            kwh::ELSE => {
                 match st.conds.last_mut() {
                     Some(top) => { top.active = top.parent_active && !top.taken; top.taken = true; }
-                    None => warn(cfg, file, lineno, line, "Else: without If:"),
+                    None => warn(cfg, file, lineno, line, o!("Else: without If:")),
                 }
                 continue;
             }
-            "endif" => {
-                if st.conds.pop().is_none() { warn(cfg, file, lineno, line, "EndIf: without If:"); }
+            kwh::ENDIF => {
+                if st.conds.pop().is_none() { warn(cfg, file, lineno, line, o!("EndIf: without If:")); }
                 continue;
             }
             _ => {}
@@ -535,9 +562,9 @@ fn parse_into(
         if !st.active() {
             continue;
         }
-        if cmd == "eval" {
+        if cmdh == kwh::EVAL {
             if let Err(e) = expr::eval_assignments(raw_args, &mut st.vars) {
-                warn(cfg, file, lineno, line, format!("Eval: {}", e));
+                warn(cfg, file, lineno, line, format!("{}{}", o!("eval: "), e));
             }
             continue;
         }
@@ -548,25 +575,25 @@ fn parse_into(
         };
         let args = args_owned.as_str();
 
-        match cmd.as_str() {
-            "preamp" => match parse_db(args) {
+        match cmdh {
+            kwh::PREAMP => match parse_db(args) {
                 Some(g) => cfg.stages.push((st.device.clone(), Stage::Gain { gain_db: g, channels: st.channels.clone() })),
-                None => warn(cfg, file, lineno, line, "could not read preamp gain"),
+                None => warn(cfg, file, lineno, line, o!("could not read the gain value")),
             },
-            "filter" => {
+            kwh::FILTER => {
                 // Optional "Channels=L,R" inside the line applies the filter to those channels only.
                 let mut chans = st.channels.clone();
                 let mut rest = Vec::new();
                 let mut bad = None;
-                let has_channels_param = args.split_whitespace().any(|t| t.len() > 9 && t[..9].eq_ignore_ascii_case("channels="));
+                let has_channels_param = args.split_whitespace().any(|t| t.len() > 9 && crate::obf::hs(&t[..9].to_lowercase()) == kwh::CHANNELS_EQ);
                 let mut channels_note = false;
                 for tok in args.split_whitespace() {
-                    if tok.len() > 9 && tok[..9].eq_ignore_ascii_case("channels=") && !st.chans.extended {
+                    if tok.len() > 9 && crate::obf::hs(&tok[..9].to_lowercase()) == kwh::CHANNELS_EQ && !st.chans.extended {
                         // Equalizer APO does not read it: the filter uses the current Channel: selection.
                         channels_note = true;
                         continue;
                     }
-                    if tok.len() > 9 && tok[..9].eq_ignore_ascii_case("channels=") {
+                    if tok.len() > 9 && crate::obf::hs(&tok[..9].to_lowercase()) == kwh::CHANNELS_EQ {
                         match parse_channel_list(&tok[9..].replace(',', " "), &mut st.chans) {
                             Some(c) => chans = c,
                             None => bad = Some(tok.to_string()),
@@ -587,14 +614,14 @@ fn parse_into(
                             FilterDef::Iir(b, a) => cfg.stages.push((st.device.clone(), Stage::Iir { b, a, channels: chans })),
                         }
                         if channels_note {
-                            warn(cfg, file, lineno, line, "partly applied, as in Equalizer APO 1.4.2: 'Channels=' is not read; the filter uses the current Channel: selection".to_string());
+                            warn(cfg, file, lineno, line, o!("partly applied: the per-line channel list is not read here; the current channel selection is used"));
                         }
                     }
                     Ok(None) => {} // filter switched OFF
                     Err(e) => warn(cfg, file, lineno, line, e),
                 }
             }
-            "channel" => {
+            kwh::CHANNEL => {
                 // Equalizer APO selects the names that exist (device or virtual channels) and
                 // silently skips the others; with none left, nothing is selected.
                 let (sel, unknown) = parse_channel_sel(args, &mut st.chans);
@@ -603,7 +630,7 @@ fn parse_into(
                     warn(cfg, file, lineno, line, ignored(&format!("channel(s) {} do not exist at this point and are skipped", unknown.join(", "))));
                 }
             }
-            "device" => {
+            kwh::DEVICE => {
                 let a = args.trim();
                 if a.eq_ignore_ascii_case("all") || a.is_empty() {
                     st.device = DeviceSel::All;
@@ -612,16 +639,16 @@ fn parse_into(
                     st.device = DeviceSel::Matching(pats);
                 }
             }
-            "copy" => match parse_copy(args, &mut st.chans) {
+            kwh::COPY => match parse_copy(args, &mut st.chans) {
                 Ok((routes, notes)) => {
                     cfg.stages.push((st.device.clone(), Stage::Mix { routes }));
                     if !notes.is_empty() {
-                        warn(cfg, file, lineno, line, format!("partly applied, as in Equalizer APO 1.4.2: {}", notes.join("; ")));
+                        warn(cfg, file, lineno, line, format!("{}{}", o!("partly applied: "), notes.join("; ")));
                     }
                 }
                 Err(e) => warn(cfg, file, lineno, line, e),
             },
-            "delay" => match parse_delay(args, &mut st.chans) {
+            kwh::DELAY => match parse_delay(args, &mut st.chans) {
                 Ok(list) => {
                     for (ms, sel) in list {
                         let channels = sel.unwrap_or_else(|| st.channels.clone());
@@ -630,7 +657,7 @@ fn parse_into(
                 }
                 Err(e) => warn(cfg, file, lineno, line, e),
             },
-            "include" => {
+            kwh::INCLUDE => {
                 if depth >= MAX_INCLUDE_DEPTH {
                     warn(cfg, file, lineno, line, "include nesting too deep");
                     continue;
@@ -644,29 +671,29 @@ fn parse_into(
                     None => warn(cfg, file, lineno, line, "included file not available: upload it together with the configuration"),
                 }
             }
-            "diviorawatermark" => match watermark::parse_watermark_line(args) {
+            kwh::WATERMARK => match watermark::parse_watermark_line(args) {
                 Ok(w) => cfg.stages.push((st.device.clone(), Stage::Watermark(w))),
                 Err(e) => warn(cfg, file, lineno, cmd_full, e),
             },
-            "diviorawatermarkclip" => {
+            kwh::WATERMARKCLIP => {
                 let target = cfg.stages.iter_mut().rev().find_map(|(_, s)| match s { Stage::Watermark(w) => Some(w), _ => None });
                 match (watermark::parse_clip_line(args), target) {
                     (Ok((rate, clip)), Some(w)) => { w.clip = Some(clip); w.clip_rate = rate; }
-                    (Ok(_), None) => warn(cfg, file, lineno, cmd_full, "watermark clip without a DivioraWatermark line"),
+                    (Ok(_), None) => warn(cfg, file, lineno, cmd_full, o!("a clip line without its signature line")),
                     (Err(e), _) => warn(cfg, file, lineno, cmd_full, e),
                 }
             }
-            "stage" => {} // Diviora runs as one stream effect; the placement hint has no effect
-            "diviorafile" => {} // embedded file, collected before parsing
-            "divioraextensions" => {
+            kwh::STAGE => {} // Diviora runs as one stream effect; the placement hint has no effect
+            kwh::FILE => {} // embedded file, collected before parsing
+            kwh::EXT => {
                 let a = args.trim().to_lowercase();
                 st.chans.extended = matches!(a.as_str(), "on" | "true" | "yes" | "1");
             }
-            "graphiceq" => match parse_graphic_eq(args) {
+            kwh::GRAPHICEQ => match parse_graphic_eq(args) {
                 Ok(points) => cfg.stages.push((st.device.clone(), Stage::GraphicEq { points, channels: st.channels.clone() })),
                 Err(e) => warn(cfg, file, lineno, line, e),
             },
-            "convolution" => {
+            kwh::CONVOLUTION => {
                 let name = args.trim().trim_matches('"');
                 match st.files.get(&file_key(name)) {
                     Some(bytes) => match crate::wav::decode(bytes) {
@@ -676,11 +703,11 @@ fn parse_into(
                         }
                         Err(e) => warn(cfg, file, lineno, line, format!("impulse response: {}", e)),
                     },
-                    None => warn(cfg, file, lineno, line, "impulse response file not available: upload the .wav together with the configuration"),
+                    None => warn(cfg, file, lineno, line, o!("impulse response file not available: upload the .wav together with the configuration")),
                 }
             }
-            "loudnesscorrection" => warn(cfg, file, lineno, line, "LoudnessCorrection follows the Windows volume slider and is not supported; use filters instead"),
-            "vst" => warn(cfg, file, lineno, line, "VST plug-ins cannot be loaded into the Diviora engine"),
+            kwh::LOUDNESS => warn(cfg, file, lineno, line, o!("this command follows the Windows volume slider and is not supported; use filters instead")),
+            kwh::VST => warn(cfg, file, lineno, line, o!("external plug-ins cannot be loaded into the engine")),
             _ => warn(cfg, file, lineno, line, ignored("unknown command")),
         }
         record_trace(cfg, st, file, lineno, &cmd, stages_before, virt_before);
@@ -700,63 +727,67 @@ fn record_trace(cfg: &mut EqApoConfig, st: &ParseState, file: &str, line: usize,
     let mut push = |kind: &'static str, what: String, channels: Vec<String>, routes: Vec<(String, Vec<String>)>, device: String, creates: Vec<String>| {
         cfg.trace.push(TraceLine { file: file.to_string(), line, kind, what, channels, routes, creates, device });
     };
+    let cmdh = crate::obf::hs(cmd);
     let new: Vec<(DeviceSel, Stage)> = cfg.stages[stages_before..].to_vec();
     for (i, (dev, stage)) in new.iter().enumerate() {
         let c = |sel: &ChannelSel| st.chans.sel_names(sel);
         let created = if i == 0 { creates.clone() } else { Vec::new() };
         let (what, chans, routes) = match stage {
-            Stage::Gain { channels, .. } => ("Gain change (preamp)".to_string(), c(channels), vec![]),
+            Stage::Gain { channels, .. } => (o!("gain change"), c(channels), vec![]),
             Stage::Biquad { spec, channels } => {
                 let kind = match spec.kind {
-                    FilterKind::Peaking => "Peaking filter (frequency, gain, width)",
-                    FilterKind::LowShelf if spec.corner => "Low-shelf filter, corner frequency (LS)",
-                    FilterKind::LowShelf => "Low-shelf filter, centre frequency (LSC)",
-                    FilterKind::HighShelf if spec.corner => "High-shelf filter, corner frequency (HS)",
-                    FilterKind::HighShelf => "High-shelf filter, centre frequency (HSC)",
-                    FilterKind::LowPass => "Low-pass filter",
-                    FilterKind::HighPass => "High-pass filter",
-                    FilterKind::BandPass => "Band-pass filter",
-                    FilterKind::Notch => "Notch filter",
-                    FilterKind::AllPass => "All-pass filter",
-                    FilterKind::LowShelf1 => "First-order low-shelf (extension)",
-                    FilterKind::HighShelf1 => "First-order high-shelf (extension)",
-                    FilterKind::LowPass1 => "First-order low-pass (extension)",
-                    FilterKind::HighPass1 => "First-order high-pass (extension)",
+                    FilterKind::Peaking => o!("peaking filter (frequency, gain, width)"),
+                    FilterKind::LowShelf if spec.corner => o!("low-shelf filter, corner frequency"),
+                    FilterKind::LowShelf => o!("low-shelf filter, centre frequency"),
+                    FilterKind::HighShelf if spec.corner => o!("high-shelf filter, corner frequency"),
+                    FilterKind::HighShelf => o!("high-shelf filter, centre frequency"),
+                    FilterKind::LowPass => o!("low-pass filter"),
+                    FilterKind::HighPass => o!("high-pass filter"),
+                    FilterKind::BandPass => o!("band-pass filter"),
+                    FilterKind::Notch => o!("notch filter"),
+                    FilterKind::AllPass => o!("all-pass filter"),
+                    FilterKind::LowShelf1 => o!("first-order low-shelf (extension)"),
+                    FilterKind::HighShelf1 => o!("first-order high-shelf (extension)"),
+                    FilterKind::LowPass1 => o!("first-order low-pass (extension)"),
+                    FilterKind::HighPass1 => o!("first-order high-pass (extension)"),
                 };
                 let width = match spec.shape {
-                    Shape::Q(_) => "Q", Shape::BwOct(_) => "bandwidth in octaves", Shape::SlopeDbPerOct(_) => "slope",
+                    Shape::Q(_) => o!("Q"), Shape::BwOct(_) => o!("bandwidth in octaves"), Shape::SlopeDbPerOct(_) => o!("slope"),
                 };
-                (format!("{}, width given as {}", kind, width), c(channels), vec![])
+                (format!("{}, {} {}", kind, o!("width given as"), width), c(channels), vec![])
             }
-            Stage::Iir { b, channels, .. } => (format!("IIR filter of order {}", b.len().saturating_sub(1)), c(channels), vec![]),
-            Stage::Delay { channels, .. } => ("Delay".to_string(), c(channels), vec![]),
-            Stage::GraphicEq { points, channels } => (format!("Graphic EQ ({} points, linear phase)", points.len()), c(channels), vec![]),
-            Stage::Convolution { channels, ir } => (format!("Convolution with an uploaded impulse response ({} channel(s))", ir.channels.len()), c(channels), vec![]),
-            Stage::Watermark(_) => ("Diviora watermark".to_string(), vec![], vec![]),
+            Stage::Iir { b, channels, .. } => (format!("{} {}", o!("IIR filter of order"), b.len().saturating_sub(1)), c(channels), vec![]),
+            Stage::Delay { channels, .. } => (o!("delay"), c(channels), vec![]),
+            Stage::GraphicEq { points, channels } => (format!("{} ({} {})", o!("graphic EQ"), points.len(), o!("points, linear phase")), c(channels), vec![]),
+            Stage::Convolution { channels, ir } => (format!("{} ({} {})", o!("convolution with an uploaded impulse response"), ir.channels.len(), o!("channel(s)")), c(channels), vec![]),
+            Stage::Watermark(_) => (o!("signature stage"), vec![], vec![]),
             Stage::Mix { routes } => {
                 let r: Vec<(String, Vec<String>)> = routes.iter()
                     .map(|(d, srcs)| (st.chans.name(*d), srcs.iter().map(|(s, _)| st.chans.name(*s)).collect()))
                     .collect();
-                ("Copy / mix (each target = sum of its sources × factor; other channels unchanged)".to_string(),
+                (o!("copy / mix (each target = sum of its sources × factor; other channels unchanged)"),
                  r.iter().map(|(d, _)| d.clone()).collect(), r)
             }
         };
         push("applied", what, chans, routes, device_label(dev), created);
     }
     if new.is_empty() {
-        let what = match cmd {
-            "channel" => Some(format!("Select channels for the following lines: {}", st.chans.sel_names(&st.channels).join(" "))),
-            "device" => Some(match &st.device {
-                DeviceSel::All => "Following lines apply to all devices".to_string(),
-                DeviceSel::Matching(_) => "Following lines apply only to matching devices".to_string(),
-            }),
-            "include" => Some("Include another file".to_string()),
-            "stage" => Some("Stage hint (no effect on processing)".to_string()),
-            "divioraextensions" => Some(format!("Diviora extensions {}", if st.chans.extended { "ON" } else { "off" })),
-            _ => None,
-        };
+        let what = if cmdh == kwh::CHANNEL {
+            Some(format!("{}: {}", o!("select channels for the following lines"), st.chans.sel_names(&st.channels).join(" ")))
+        } else if cmdh == kwh::DEVICE {
+            Some(match &st.device {
+                DeviceSel::All => o!("following lines apply to all devices"),
+                DeviceSel::Matching(_) => o!("following lines apply only to matching devices"),
+            })
+        } else if cmdh == kwh::INCLUDE {
+            Some(o!("include another file"))
+        } else if cmdh == kwh::STAGE {
+            Some(o!("stage hint (no effect on processing)"))
+        } else if cmdh == kwh::EXT {
+            Some(format!("{} {}", o!("extensions"), if st.chans.extended { "ON" } else { "off" }))
+        } else { None };
         if let Some(w) = what {
-            let chans = if cmd == "channel" { st.chans.sel_names(&st.channels) } else { vec![] };
+            let chans = if cmdh == kwh::CHANNEL { st.chans.sel_names(&st.channels) } else { vec![] };
             push("control", w, chans, vec![], device_label(&st.device), vec![]);
         }
     }
@@ -765,7 +796,7 @@ fn record_trace(cfg: &mut EqApoConfig, st: &ParseState, file: &str, line: usize,
 
 /// Reason text for lines Equalizer APO 1.4.2 itself silently ignores.
 fn ignored(why: &str) -> String {
-    format!("ignored, as in Equalizer APO 1.4.2: {}", why)
+    format!("{}{}", o!("ignored: "), why)
 }
 
 fn cond_value(args: &str, st: &ParseState, cfg: &mut EqApoConfig, file: &str, lineno: usize, line: &str) -> bool {
@@ -783,15 +814,15 @@ fn parse_graphic_eq(args: &str) -> Result<Vec<(f64, f64)>, String> {
     let mut pts = Vec::new();
     for part in args.split(';').map(str::trim).filter(|p| !p.is_empty()) {
         let mut it = part.split_whitespace();
-        let f = it.next().and_then(parse_num).ok_or_else(|| format!("bad GraphicEQ point '{}'", part))?;
-        let g = it.next().and_then(parse_db).ok_or_else(|| format!("bad GraphicEQ point '{}'", part))?;
+        let f = it.next().and_then(parse_num).ok_or_else(|| format!("{}'{}'", o!("bad point "), part))?;
+        let g = it.next().and_then(parse_db).ok_or_else(|| format!("{}'{}'", o!("bad point "), part))?;
         if f <= 0.0 || !(-100.0..=40.0).contains(&g) {
-            return Err(format!("GraphicEQ point '{}' out of range", part));
+            return Err(format!("{}'{}'", o!("point out of range "), part));
         }
         pts.push((f, g));
     }
     if pts.is_empty() {
-        return Err("empty GraphicEQ".into());
+        return Err(o!("no points given"));
     }
     pts.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
     Ok(pts)
@@ -846,7 +877,7 @@ fn parse_delay(s: &str, chans: &mut ChanMap) -> Result<Vec<(f64, Option<ChannelS
         return Ok(vec![(to_ms(v, &unit)?, None)]);
     }
     if !chans.extended {
-        return Err(ignored("Delay takes one value for the selected channels ('Delay: 10 ms'), not CHANNEL=value pairs"));
+        return Err(ignored(&o!("this command takes one value for the selected channels, not per-channel pairs")));
     }
     let mut out = Vec::new();
     let mut i = 0;
@@ -927,7 +958,7 @@ fn parse_iir(toks: &[&str]) -> Result<FilterDef, String> {
     let order = order.ok_or("IIR filter without 'Order'")?;
     if order == 0 || order > 32 { return Err(format!("IIR order {} not supported (1..32)", order)); }
     if coefs.len() != 2 * (order + 1) {
-        return Err(format!("IIR order {} needs {} coefficients, found {}", order, 2 * (order + 1), coefs.len()));
+        return Err(format!("{} {} {} {}, {} {}", o!("order"), order, o!("needs"), 2 * (order + 1), o!("values, found"), coefs.len()));
     }
     let (b, a) = coefs.split_at(order + 1);
     if a[0] == 0.0 { return Err("IIR coefficient a0 must not be 0".into()); }
@@ -938,7 +969,7 @@ fn parse_iir(toks: &[&str]) -> Result<FilterDef, String> {
 fn parse_filter(args: &str, extended: bool) -> Result<Option<FilterDef>, String> {
     let toks: Vec<&str> = args.split_whitespace().collect();
     if let Some(p) = toks.iter().position(|t| t.eq_ignore_ascii_case("IIR")) {
-        if toks.first().map_or(false, |t| t.eq_ignore_ascii_case("OFF")) { return Ok(None); }
+        if toks.first().map_or(false, |t| crate::obf::hs(t) == kw!("off")) { return Ok(None); }
         return parse_iir(&toks[p + 1..]).map(Some);
     }
     parse_biquad(&toks, extended).map(|o| o.map(FilterDef::Biquad))
@@ -976,56 +1007,55 @@ fn parse_biquad(toks: &[&str], extended: bool) -> Result<Option<BiquadSpec>, Str
     use std::sync::OnceLock;
     static RE: OnceLock<[regex_lite::Regex; 6]> = OnceLock::new();
     let re = RE.get_or_init(|| [
-        regex_lite::Regex::new(r"^\s*ON\s+([A-Za-z]+)").unwrap(),
-        regex_lite::Regex::new(r"\s+Fc\s*([-+0-9.eE\x{00A0}]+)\s*H\s*z").unwrap(),
-        regex_lite::Regex::new(r"\s+Gain\s*([-+0-9.eE]+)\s*dB").unwrap(),
-        regex_lite::Regex::new(r"\s+Q\s*([-+0-9.eE]+)").unwrap(),
-        regex_lite::Regex::new(r"\s+BW\s+Oct\s*([-+0-9.eE]+)").unwrap(),
-        regex_lite::Regex::new(r"^\s*([-+0-9.eE]+)\s*dB").unwrap(),
+        regex_lite::Regex::new(&o!(r"^\s*ON\s+([A-Za-z]+)")).unwrap(),
+        regex_lite::Regex::new(&o!(r"\s+Fc\s*([-+0-9.eE\x{00A0}]+)\s*H\s*z")).unwrap(),
+        regex_lite::Regex::new(&o!(r"\s+Gain\s*([-+0-9.eE]+)\s*dB")).unwrap(),
+        regex_lite::Regex::new(&o!(r"\s+Q\s*([-+0-9.eE]+)")).unwrap(),
+        regex_lite::Regex::new(&o!(r"\s+BW\s+Oct\s*([-+0-9.eE]+)")).unwrap(),
+        regex_lite::Regex::new(&o!(r"^\s*([-+0-9.eE]+)\s*dB")).unwrap(),
     ]);
     // Equalizer APO converts ',' to '.' first.
     let mut params = toks.join(" ").replace(',', ".");
     if toks.first().map_or(false, |t| t.eq_ignore_ascii_case("OFF")) {
         return Ok(None);
     }
-    if extended && !toks.first().map_or(false, |t| t.eq_ignore_ascii_case("ON")) {
-        params = format!("ON {}", params); // extension: "ON" may be omitted
+    if extended && !toks.first().map_or(false, |t| crate::obf::hs(t) == kw!("on")) {
+        params = format!("{} {}", o!("ON"), params); // extension: "ON" may be omitted
     }
     let Some(m) = re[0].captures(&params) else {
-        return Err(ignored("a Filter line must start with 'ON <type>'"));
+        return Err(ignored(&o!("a filter line must start with the type keyword")));
     };
     let mut ty_raw = m.get(1).unwrap().as_str().to_string();
     let mut rest = params[m.get(0).unwrap().end()..].to_string();
     // Extension: first-order "LP1"/"HP1" (Equalizer APO reads the letters only: "LP").
-    if extended && rest.starts_with('1') && matches!(ty_raw.to_uppercase().as_str(), "LP" | "HP" | "LPF" | "HPF") {
+    if extended && rest.starts_with('1') && { let z = crate::obf::hs(&ty_raw); z==kw!("lp")||z==kw!("hp")||z==kw!("lpf")||z==kw!("hpf") } {
         ty_raw.push('1');
         rest = rest[1..].to_string();
     }
-    let ty = ty_raw.to_uppercase();
-
-    let kind = match ty.as_str() {
-        "PK" | "PEQ" | "MODAL" => FilterKind::Peaking,
-        "LP" | "LPQ" => FilterKind::LowPass,
-        "HP" | "HPQ" => FilterKind::HighPass,
-        "BP" => FilterKind::BandPass,
-        "LS" | "LSC" => FilterKind::LowShelf,
-        "HS" | "HSC" => FilterKind::HighShelf,
-        "NO" => FilterKind::Notch,
-        "AP" => FilterKind::AllPass,
-        "NONE" => return Ok(None),
-        // Diviora extensions (only with "DivioraExtensions: on").
-        "NOF" | "NOTCH" if extended => FilterKind::Notch,
-        "PEAK" | "PEAKING" | "EQ" if extended => FilterKind::Peaking,
-        "LSQ" | "LOWSHELF" if extended => FilterKind::LowShelf,
-        "HSQ" | "HIGHSHELF" if extended => FilterKind::HighShelf,
-        "LPF" | "LOWPASS" if extended => FilterKind::LowPass,
-        "HPF" | "HIGHPASS" if extended => FilterKind::HighPass,
-        "LP1" | "LPF1" if extended => FilterKind::LowPass1,
-        "HP1" | "HPF1" if extended => FilterKind::HighPass1,
-        "BPQ" | "BANDPASS" if extended => FilterKind::BandPass,
-        "APQ" | "ALLPASS" if extended => FilterKind::AllPass,
-        _ => return Err(ignored(&format!("'{}' is not an Equalizer APO filter type", ty_raw))),
-    };
+    let tyh = crate::obf::hs(&ty_raw);
+    let e = extended;
+    let any = |hs: &[u64]| hs.contains(&tyh);
+    let kind = if any(&[kw!("pk"), kw!("peq"), kw!("modal")]) { FilterKind::Peaking }
+        else if any(&[kw!("lp"), kw!("lpq")]) { FilterKind::LowPass }
+        else if any(&[kw!("hp"), kw!("hpq")]) { FilterKind::HighPass }
+        else if any(&[kw!("bp")]) { FilterKind::BandPass }
+        else if any(&[kw!("ls"), kw!("lsc")]) { FilterKind::LowShelf }
+        else if any(&[kw!("hs"), kw!("hsc")]) { FilterKind::HighShelf }
+        else if any(&[kw!("no")]) { FilterKind::Notch }
+        else if any(&[kw!("ap")]) { FilterKind::AllPass }
+        else if any(&[kw!("none")]) { return Ok(None) }
+        // extensions (only with the extensions flag on)
+        else if e && any(&[kw!("nof"), kw!("notch")]) { FilterKind::Notch }
+        else if e && any(&[kw!("peak"), kw!("peaking"), kw!("eq")]) { FilterKind::Peaking }
+        else if e && any(&[kw!("lsq"), kw!("lowshelf")]) { FilterKind::LowShelf }
+        else if e && any(&[kw!("hsq"), kw!("highshelf")]) { FilterKind::HighShelf }
+        else if e && any(&[kw!("lpf"), kw!("lowpass")]) { FilterKind::LowPass }
+        else if e && any(&[kw!("hpf"), kw!("highpass")]) { FilterKind::HighPass }
+        else if e && any(&[kw!("lp1"), kw!("lpf1")]) { FilterKind::LowPass1 }
+        else if e && any(&[kw!("hp1"), kw!("hpf1")]) { FilterKind::HighPass1 }
+        else if e && any(&[kw!("bpq"), kw!("bandpass")]) { FilterKind::BandPass }
+        else if e && any(&[kw!("apq"), kw!("allpass")]) { FilterKind::AllPass }
+        else { return Err(ignored(&format!("{}{}", o!("unknown filter type "), ty_raw))) };
     let is_shelf = matches!(kind, FilterKind::LowShelf | FilterKind::HighShelf);
 
     let freq = match re[1].captures(&rest) {
@@ -1092,7 +1122,7 @@ fn parse_biquad(toks: &[&str], extended: bool) -> Result<Option<BiquadSpec>, Str
         }
         _ => {}
     }
-    let corner = is_shelf && !ty.ends_with('C');
+    let corner = is_shelf && !ty_raw.to_uppercase().ends_with('C');
     Ok(Some(BiquadSpec { kind, freq, gain_db: gain, shape, corner }))
 }
 

@@ -325,39 +325,40 @@ fn call(name: &str, a: &[Value]) -> Result<Value, String> {
     let s = |i: usize| a.get(i).map(|v| v.text()).unwrap_or_default();
     let want = |k: usize| if a.len() < k { Err(format!("{}() needs {} argument(s)", name, k)) } else { Ok(()) };
     let lname = name.to_lowercase();
-    let v = match lname.as_str() {
-        "abs" => { want(1)?; Value::Num(n(0).abs()) }
-        "sqrt" => { want(1)?; Value::Num(n(0).sqrt()) }
-        "pow" => { want(2)?; Value::Num(n(0).powf(n(1))) }
-        "exp" => { want(1)?; Value::Num(n(0).exp()) }
-        "log" | "ln" => { want(1)?; Value::Num(n(0).ln()) }
-        "log10" => { want(1)?; Value::Num(n(0).log10()) }
-        "log2" => { want(1)?; Value::Num(n(0).log2()) }
-        "sin" => { want(1)?; Value::Num(n(0).sin()) }
-        "cos" => { want(1)?; Value::Num(n(0).cos()) }
-        "tan" => { want(1)?; Value::Num(n(0).tan()) }
-        "asin" => { want(1)?; Value::Num(n(0).asin()) }
-        "acos" => { want(1)?; Value::Num(n(0).acos()) }
-        "atan" => { want(1)?; Value::Num(n(0).atan()) }
-        "atan2" => { want(2)?; Value::Num(n(0).atan2(n(1))) }
-        "floor" => { want(1)?; Value::Num(n(0).floor()) }
-        "ceil" => { want(1)?; Value::Num(n(0).ceil()) }
-        "round" => { want(1)?; Value::Num(n(0).round()) }
-        "min" => { want(1)?; Value::Num(a.iter().map(|v| v.num()).fold(f64::INFINITY, f64::min)) }
-        "max" => { want(1)?; Value::Num(a.iter().map(|v| v.num()).fold(f64::NEG_INFINITY, f64::max)) }
-        "regexsearch" => { want(2)?; Value::Num(regex(&s(1))?.is_match(&s(0)) as i32 as f64) }
-        "regexmatch" => { want(2)?; Value::Num(regex(&format!("^(?:{})$", s(1)))?.is_match(&s(0)) as i32 as f64) }
-        "regexreplace" => { want(3)?; Value::Str(regex(&s(1))?.replace_all(&s(0), s(2).as_str()).into_owned()) }
-        "contains" => { want(2)?; Value::Num(s(0).to_lowercase().contains(&s(1).to_lowercase()) as i32 as f64) }
-        "startswith" => { want(2)?; Value::Num(s(0).to_lowercase().starts_with(&s(1).to_lowercase()) as i32 as f64) }
-        "endswith" => { want(2)?; Value::Num(s(0).to_lowercase().ends_with(&s(1).to_lowercase()) as i32 as f64) }
-        "length" | "len" => { want(1)?; Value::Num(s(0).chars().count() as f64) }
-        "lower" | "tolowercase" => { want(1)?; Value::Str(s(0).to_lowercase()) }
-        "upper" | "touppercase" => { want(1)?; Value::Str(s(0).to_uppercase()) }
-        "tonumber" | "number" => { want(1)?; Value::Num(n(0)) }
-        "tostring" | "string" => { want(1)?; Value::Str(s(0)) }
-        _ => return Err(format!("unknown function '{}'", name)),
-    };
+    // Dispatch by case-folded hash so the function names do not appear in the binary (see obf).
+    let fh = crate::obf::hs(&lname);
+    let is = |hs: &[u64]| hs.contains(&fh);
+    let v = if is(&[kw!("abs")]) { want(1)?; Value::Num(n(0).abs()) }
+        else if is(&[kw!("sqrt")]) { want(1)?; Value::Num(n(0).sqrt()) }
+        else if is(&[kw!("pow")]) { want(2)?; Value::Num(n(0).powf(n(1))) }
+        else if is(&[kw!("exp")]) { want(1)?; Value::Num(n(0).exp()) }
+        else if is(&[kw!("log"), kw!("ln")]) { want(1)?; Value::Num(n(0).ln()) }
+        else if is(&[kw!("log10")]) { want(1)?; Value::Num(n(0).log10()) }
+        else if is(&[kw!("log2")]) { want(1)?; Value::Num(n(0).log2()) }
+        else if is(&[kw!("sin")]) { want(1)?; Value::Num(n(0).sin()) }
+        else if is(&[kw!("cos")]) { want(1)?; Value::Num(n(0).cos()) }
+        else if is(&[kw!("tan")]) { want(1)?; Value::Num(n(0).tan()) }
+        else if is(&[kw!("asin")]) { want(1)?; Value::Num(n(0).asin()) }
+        else if is(&[kw!("acos")]) { want(1)?; Value::Num(n(0).acos()) }
+        else if is(&[kw!("atan")]) { want(1)?; Value::Num(n(0).atan()) }
+        else if is(&[kw!("atan2")]) { want(2)?; Value::Num(n(0).atan2(n(1))) }
+        else if is(&[kw!("floor")]) { want(1)?; Value::Num(n(0).floor()) }
+        else if is(&[kw!("ceil")]) { want(1)?; Value::Num(n(0).ceil()) }
+        else if is(&[kw!("round")]) { want(1)?; Value::Num(n(0).round()) }
+        else if is(&[kw!("min")]) { want(1)?; Value::Num(a.iter().map(|v| v.num()).fold(f64::INFINITY, f64::min)) }
+        else if is(&[kw!("max")]) { want(1)?; Value::Num(a.iter().map(|v| v.num()).fold(f64::NEG_INFINITY, f64::max)) }
+        else if is(&[kw!("regexsearch")]) { want(2)?; Value::Num(regex(&s(1))?.is_match(&s(0)) as i32 as f64) }
+        else if is(&[kw!("regexmatch")]) { want(2)?; Value::Num(regex(&format!("^(?:{})$", s(1)))?.is_match(&s(0)) as i32 as f64) }
+        else if is(&[kw!("regexreplace")]) { want(3)?; Value::Str(regex(&s(1))?.replace_all(&s(0), s(2).as_str()).into_owned()) }
+        else if is(&[kw!("contains")]) { want(2)?; Value::Num(s(0).to_lowercase().contains(&s(1).to_lowercase()) as i32 as f64) }
+        else if is(&[kw!("startswith")]) { want(2)?; Value::Num(s(0).to_lowercase().starts_with(&s(1).to_lowercase()) as i32 as f64) }
+        else if is(&[kw!("endswith")]) { want(2)?; Value::Num(s(0).to_lowercase().ends_with(&s(1).to_lowercase()) as i32 as f64) }
+        else if is(&[kw!("length"), kw!("len")]) { want(1)?; Value::Num(s(0).chars().count() as f64) }
+        else if is(&[kw!("lower"), kw!("tolowercase")]) { want(1)?; Value::Str(s(0).to_lowercase()) }
+        else if is(&[kw!("upper"), kw!("touppercase")]) { want(1)?; Value::Str(s(0).to_uppercase()) }
+        else if is(&[kw!("tonumber"), kw!("number")]) { want(1)?; Value::Num(n(0)) }
+        else if is(&[kw!("tostring"), kw!("string")]) { want(1)?; Value::Str(s(0)) }
+        else { return Err(format!("{}'{}'", o!("unknown function "), name)) };
     Ok(v)
 }
 

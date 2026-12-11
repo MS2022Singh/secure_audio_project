@@ -584,12 +584,14 @@ pub fn valid_id(id: &str) -> bool {
 /// The two config lines for a spec (clip line only when a clip is present).
 pub fn to_config_lines(spec: &WatermarkSpec) -> String {
     let mut s = format!(
-        "DivioraWatermark: Id {} Freq {} Amp {} Start {} End {} Interval {} Auto {}\n",
-        spec.id, spec.freq, spec.amp, spec.start_s, spec.end_s, spec.interval_s, spec.gate_on_signal as u8
+        "{}{} {}{} {}{} {}{} {}{} {}{} {}{}\n",
+        o!("DivioraWatermark: Id "), spec.id, o!("Freq "), spec.freq, o!("Amp "), spec.amp,
+        o!("Start "), spec.start_s, o!("End "), spec.end_s, o!("Interval "), spec.interval_s,
+        o!("Auto "), spec.gate_on_signal as u8
     );
     if let Some(clip) = &spec.clip {
         let pcm: Vec<u8> = clip.iter().flat_map(|x| ((x.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes()).collect();
-        s.push_str(&format!("DivioraWatermarkClip: Rate {} {}\n", spec.clip_rate, base64_encode(&pcm)));
+        s.push_str(&format!("{}{} {}\n", o!("DivioraWatermarkClip: Rate "), spec.clip_rate, base64_encode(&pcm)));
     }
     s
 }
@@ -600,28 +602,28 @@ pub fn parse_watermark_line(args: &str) -> Result<WatermarkSpec, String> {
     let mut i = 0;
     while i + 1 < t.len() {
         let v = t[i + 1];
-        let num = || v.parse::<f64>().map_err(|_| format!("bad value '{}' for {}", v, t[i]));
-        match t[i].to_ascii_lowercase().as_str() {
-            "id" => { if !valid_id(v) { return Err("Signature ID must be 1-64 letters, digits, '-', '_' or '.'".into()); } spec.id = v.to_string(); }
-            "freq" => spec.freq = num()?,
-            "amp" => spec.amp = num()?,
-            "start" => spec.start_s = num()?,
-            "end" => spec.end_s = num()?,
-            "interval" => spec.interval_s = num()?,
-            "auto" => spec.gate_on_signal = v != "0",
-            other => return Err(format!("unknown watermark field '{}'", other)),
+        let num = || v.parse::<f64>().map_err(|_| format!("{}'{}'", o!("bad value "), v));
+        match crate::obf::hs(t[i]) {
+            x if x == kw!("id") => { if !valid_id(v) { return Err(o!("signature ID must be 1-64 letters, digits, '-', '_' or '.'")); } spec.id = v.to_string(); }
+            x if x == kw!("freq") => spec.freq = num()?,
+            x if x == kw!("amp") => spec.amp = num()?,
+            x if x == kw!("start") => spec.start_s = num()?,
+            x if x == kw!("end") => spec.end_s = num()?,
+            x if x == kw!("interval") => spec.interval_s = num()?,
+            x if x == kw!("auto") => spec.gate_on_signal = v != "0",
+            _ => return Err(format!("{}'{}'", o!("unknown field "), t[i])),
         }
         i += 2;
     }
-    if !(1000.0..=22000.0).contains(&spec.freq) { return Err("carrier frequency must be 1000-22000 Hz".into()); }
-    if !(0.0..=0.05).contains(&spec.amp) { return Err("amplitude must be between 0 and 0.05".into()); }
+    if !(1000.0..=22000.0).contains(&spec.freq) { return Err(o!("carrier frequency must be 1000-22000 Hz")); }
+    if !(0.0..=0.05).contains(&spec.amp) { return Err(o!("amplitude must be between 0 and 0.05")); }
     Ok(spec)
 }
 
 /// Returns (rate, mono samples).
 pub fn parse_clip_line(args: &str) -> Result<(u32, Vec<f32>), String> {
     let mut it = args.split_whitespace();
-    if !it.next().map(|k| k.eq_ignore_ascii_case("rate")).unwrap_or(false) { return Err("expected 'Rate <hz> <data>'".into()); }
+    if !it.next().map(|k| crate::obf::hs(k) == kw!("rate")).unwrap_or(false) { return Err(o!("expected the clip-rate field first")); }
     let rate: u32 = it.next().and_then(|r| r.parse().ok()).filter(|r| (8000..=192000).contains(r)).ok_or("bad clip rate")?;
     let bytes = base64_decode(it.next().ok_or("missing clip data")?).ok_or("clip data is not valid base64")?;
     let samples: Vec<f32> = bytes.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0).collect();

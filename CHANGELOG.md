@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased — configuration format hidden in the engine; MP3 off by default
+
+- The configuration language's keywords no longer appear as plain text in the engine (DivioraAPO.dll) or the app. The parser now compares a case-folded hash of each command, filter type, watermark field and expression function/variable against stored numbers, and the few developer-facing messages that named the format are stored XOR-encoded and decoded only in memory. A `strings` scan of the engine reveals none of: Preamp, Filter, Channel, Device, Copy, Delay, Include, GraphicEQ, Convolution, LoudnessCorrection, DivioraWatermark/Clip, DivioraExtensions, DivioraFile, If/ElseIf/Else/EndIf/Eval, the filter types (PK, LS, HS, LP, HP, NOF…), the watermark fields (Id, Freq, Amp…), the expression variables (sampleRate, channelCount, deviceName…) or functions. The developer's own configuration and its values were already encrypted; this hides the format's vocabulary too. Reading and writing configurations is unchanged.
+- CI now fails the build if any of these keywords becomes readable in DivioraAPO.dll again.
+- Screen recorder: "also save MP3 of the sound" is now unchecked by default (the developer chooses each time).
+
 ## Unreleased — installer shows no engine details
 
 - The installer's "Show details" listed the engine self-test (sample settings used to test the engine, registry entries and the engine's status). It now shows only the step names: the install script's output is no longer passed to the installer (nsExec::Exec), the self-test prints only pass/fail (details with --verbose for the developer), helper output is discarded, and Verify / Diagnose no longer print the engine status file. install.log keeps only the last run and is readable by administrators only.
