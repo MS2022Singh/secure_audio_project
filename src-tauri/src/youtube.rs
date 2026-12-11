@@ -18,6 +18,9 @@ pub struct Streams {
     /// Sound (MP4 / AAC, which the Diviora player decodes).
     pub audio_url: String,
     pub audio_size: u64,
+    /// The client the streams were asked for (its app identity is used for the download).
+    #[serde(skip)]
+    pub user_agent: String,
 }
 
 struct Client {
@@ -35,6 +38,13 @@ fn clients() -> Vec<Client> {
             id: "28",
             version: "1.62.27",
             ua: "com.google.android.apps.youtube.vr.oculus/1.62.27 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+            extra: &[],
+        },
+        Client {
+            name: "IOS",
+            id: "5",
+            version: "20.10.4",
+            ua: "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
             extra: &[],
         },
         Client {
@@ -77,12 +87,20 @@ fn agent() -> ureq::Agent {
 }
 
 fn ask_player(id: &str, c: &Client) -> Result<serde_json::Value, String> {
-    let mut client = serde_json::json!({
-        "clientName": c.name, "clientVersion": c.version,
-        "deviceMake": "Oculus", "deviceModel": "Quest 3",
-        "androidSdkVersion": 32, "osName": "Android", "osVersion": "12L",
-        "hl": "en", "gl": "US", "timeZone": "UTC", "utcOffsetMinutes": 0
-    });
+    let mut client = if c.name == "IOS" {
+        serde_json::json!({
+            "clientName": c.name, "clientVersion": c.version,
+            "deviceMake": "Apple", "deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "18.3.2.22D82",
+            "hl": "en", "gl": "US", "timeZone": "UTC", "utcOffsetMinutes": 0
+        })
+    } else {
+        serde_json::json!({
+            "clientName": c.name, "clientVersion": c.version,
+            "deviceMake": "Oculus", "deviceModel": "Quest 3",
+            "androidSdkVersion": 32, "osName": "Android", "osVersion": "12L",
+            "hl": "en", "gl": "US", "timeZone": "UTC", "utcOffsetMinutes": 0
+        })
+    };
     for (k, v) in c.extra {
         client[*k] = v.clone();
     }
@@ -133,17 +151,18 @@ pub fn pick(v: &serde_json::Value) -> Result<Streams, String> {
     let video = muxed.iter().filter(has_url).find(|f| mime(f).starts_with("video/mp4"))
         .or_else(|| adaptive.iter().filter(has_url)
             .filter(|f| mime(f).starts_with("video/mp4") && mime(f).contains("avc1") && num(f, "height") <= 720)
-            .max_by_key(|f| num(f, "height")))
-        .ok_or("YouTube did not offer a picture stream the phone can play.")?;
+            .max_by_key(|f| num(f, "height")));
     let duration = v["videoDetails"]["lengthSeconds"].as_str().and_then(|s| s.parse::<f64>().ok())
         .or_else(|| audio["approxDurationMs"].as_str().and_then(|s| s.parse::<f64>().ok()).map(|ms| ms / 1000.0))
         .unwrap_or(0.0);
     Ok(Streams {
         title: v["videoDetails"]["title"].as_str().unwrap_or("YouTube").to_string(),
         duration,
-        video_url: video["url"].as_str().unwrap_or("").to_string(),
+        // (The picture is shown by YouTube's own player; this link is informational.)
+        video_url: video.and_then(|v| v["url"].as_str()).unwrap_or("").to_string(),
         audio_url: audio["url"].as_str().unwrap_or("").to_string(),
         audio_size: num(audio, "contentLength"),
+        user_agent: String::new(),
     })
 }
 
@@ -153,11 +172,22 @@ pub fn resolve(link: &str) -> Result<Streams, String> {
     let mut last = String::from("YouTube did not answer.");
     for c in clients() {
         match ask_player(&id, &c).and_then(|v| pick(&v)) {
-            Ok(s) => return Ok(s),
+            Ok(mut s) => {
+                s.user_agent = c.ua.to_string();
+                // A stream the client may not fetch is refused at once: try the next client.
+                if probe(&s) { return Ok(s); }
+                last = "YouTube refused the sound stream.".into();
+            }
             Err(e) => last = e,
         }
     }
     Err(last)
+}
+
+/// Can the first bytes of the sound stream be read?
+fn probe(s: &Streams) -> bool {
+    let sep = if s.audio_url.contains('?') { '&' } else { '?' };
+    agent().get(&format!("{}{}range=0-1023", s.audio_url, sep)).set("User-Agent", &s.user_agent).call().is_ok()
 }
 
 /// Downloads the sound stream to `path` in pieces (YouTube slows down single large
@@ -178,7 +208,7 @@ pub fn download_audio(s: &Streams, path: &Path, mut progress: impl FnMut(u64, u6
         let url = format!("{}{}range={}-{}", s.audio_url, sep, done, end);
         let mut tries = 0;
         let resp = loop {
-            match a.get(&url).call() {
+            match a.get(&url).set("User-Agent", &s.user_agent).call() {
                 Ok(r) => break r,
                 Err(e) if tries < 3 => {
                     tries += 1;

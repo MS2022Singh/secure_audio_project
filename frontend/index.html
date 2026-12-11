@@ -1760,6 +1760,7 @@
                 setPlayerLabel("Playback Stopped", 'var(--text-muted)');
             }
             function closeMedia() {
+                stopYtSync();
                 detachDivioraSound();
                 vid.pause(); vid.removeAttribute('src'); vid.load(); vid.style.display = 'none';
                 yt.src = 'about:blank'; ytBox.style.display = 'none';
@@ -1868,6 +1869,89 @@
                 }
                 if (vid.getAttribute('src')) document.getElementById('lblMediaProcessing').innerText = "✖ This cannot be played here: the link is a web page, not a video / audio file (or the format is not supported). YouTube and Instagram links play in their own player; for other sites use a direct link to the media file (…/video.mp4).";
             });
+            // ---- Phone YouTube: muted embedded picture + Diviora sound in step -------------
+            // The embedded player reports its time and state by postMessage (YouTube's iframe API
+            // protocol); nothing but the video ID goes to YouTube.
+            let ytSync = null;
+            const isDevUi = () => document.body.classList.contains('dev');
+            function ytCommand(func, args) {
+                try { yt.contentWindow.postMessage(JSON.stringify({ event: 'command', func, args: args || [], id: 'dv', channel: 'widget' }), '*'); } catch (e) {}
+            }
+            function stopYtSync() {
+                if (!ytSync) return;
+                clearInterval(ytSync.listenTimer); clearInterval(ytSync.progressTimer);
+                if (ytSync.soundOn) invokeCmd('video_audio', { action: 'stop' }).catch(() => {});
+                ytSync = null;
+            }
+            async function ytSoundAt(t) {
+                if (!ytSync || !ytSync.audioReady) return;
+                ytSync.soundOn = true; ytSync.lastSeek = Date.now();
+                try { await invokeCmd('video_audio', { action: 'play', at: Math.max(0, t || 0) }); } catch (e) {}
+            }
+            function ytSoundPause() {
+                if (ytSync && ytSync.soundOn) { ytSync.soundOn = false; invokeCmd('video_audio', { action: 'pause' }).catch(() => {}); }
+            }
+            window.addEventListener('message', async (e) => {
+                if (!ytSync || e.source !== yt.contentWindow) return;
+                let m; try { m = typeof e.data === 'string' ? JSON.parse(e.data) : e.data; } catch (x) { return; }
+                if (!m || !m.event) return;
+                ytSync.heard = true;
+                const info = m.info || {};
+                if (m.event === 'onStateChange' && typeof info === 'number') ytSync.state = info;
+                if (m.event === 'infoDelivery') {
+                    if (typeof info.playerState === 'number') ytSync.state = info.playerState;
+                    if (typeof info.currentTime === 'number') { ytSync.time = info.currentTime; ytSync.timeAt = Date.now(); }
+                    if (ytSync.audioReady && info.muted === false) ytCommand('mute');
+                } else if (m.event !== 'onStateChange') return;
+                if (!ytSync.audioReady) return;
+                const now = ytSync.time + (ytSync.state === 1 ? (Date.now() - ytSync.timeAt) / 1000 : 0);
+                if (ytSync.state === 1) {
+                    if (!ytSync.soundOn) return ytSoundAt(now);
+                    // Drift check (at most every 1.5 s): restart the sound at the picture's time.
+                    if (Date.now() - ytSync.lastSeek > 1500) {
+                        ytSync.lastSeek = Date.now();
+                        try { const p = await invokeCmd('video_audio_position'); if (Math.abs(p.position - now) > 0.35) ytSoundAt(now); } catch (x) {}
+                    }
+                } else ytSoundPause();
+            });
+            async function startYtSync(id, u) {
+                const lp = document.getElementById('lblMediaProcessing');
+                lp.style.color = 'var(--text-muted)';
+                ytSync = { id, url: u, audioReady: false, soundOn: false, state: -1, time: 0, timeAt: Date.now(), lastSeek: 0, heard: false };
+                const sync = ytSync;
+                yt.src = 'https://www.youtube-nocookie.com/embed/' + encodeURIComponent(id) + '?autoplay=1&mute=1&playsinline=1&rel=0&enablejsapi=1&origin=' + encodeURIComponent(location.origin);
+                ytBox.style.display = 'block';
+                // Ask the player to report its state (repeated until it answers).
+                sync.listenTimer = setInterval(() => {
+                    if (ytSync !== sync) return clearInterval(sync.listenTimer);
+                    try { yt.contentWindow.postMessage(JSON.stringify({ event: 'listening', id: 'dv', channel: 'widget' }), '*'); } catch (e) {}
+                    if (sync.heard) { clearInterval(sync.listenTimer); if (!sync.audioReady) ytCommand('mute'); }
+                }, 400);
+                lp.innerText = '⏳ Loading the sound…';
+                sync.progressTimer = setInterval(async () => {
+                    try { const [d, t] = await invokeCmd('youtube_progress');
+                          if (d > 0 && ytSync === sync && !sync.audioReady) lp.innerText = t > 0 ? `⏳ Loading the sound… ${Math.round(d * 100 / t)}%` : `⏳ Loading the sound… ${(d / 1048576).toFixed(1)} MB`; } catch (e) {}
+                }, 500);
+                try {
+                    await invokeCmd('youtube_open', { url: u });
+                    if (ytSync !== sync) return;
+                    clearInterval(sync.progressTimer);
+                    sync.audioReady = true;
+                    lp.innerText = '';
+                    ytCommand('mute');
+                    if (!sync.heard) {
+                        // No state messages from the player: start the sound with the picture's start.
+                        lp.innerText = isDevUi() ? '⚠ The YouTube player does not report its time here: press play on the video; the sound starts from the beginning.' : '';
+                        ytSoundAt(0);
+                    } else if (sync.state === 1) ytSoundAt(sync.time + (Date.now() - sync.timeAt) / 1000);
+                    showProcessing();
+                } catch (e) {
+                    if (ytSync !== sync) return;
+                    clearInterval(sync.progressTimer);
+                    ytCommand('unMute');
+                    lp.innerText = isDevUi() ? ('⚠ ' + e + ' Playing in YouTube\'s own player (sound not processed).') : '';
+                }
+            }
             document.getElementById('btnPlayUrl').addEventListener('click', async () => {
                 const u = document.getElementById('txtMediaUrl').value.trim();
                 if (!/^https:\/\//i.test(u)) { alert("Paste a link that starts with https://"); return; }
@@ -1886,30 +1970,12 @@
                 }
                 const id = youTubeId(u);
                 if (id && /^[A-Za-z0-9_-]{6,20}$/.test(id) && isMobileUi()) {
-                    // Phones: YouTube's own streams; picture muted here, sound through Diviora.
+                    // Phones: YouTube's own player shows the picture (muted); its sound is loaded
+                    // separately and played through Diviora (configuration + watermark), kept in step.
                     await stopAudioPlayer();
-                    const lp = document.getElementById('lblMediaProcessing');
-                    lp.style.color = 'var(--text-muted)';
-                    lp.innerText = '⏳ Opening the YouTube video…';
-                    const timer = setInterval(async () => {
-                        try { const [d, t] = await invokeCmd('youtube_progress');
-                              if (d > 0) lp.innerText = t > 0 ? `⏳ Loading the sound… ${Math.round(d * 100 / t)}%` : `⏳ Loading the sound… ${(d / 1048576).toFixed(1)} MB`; } catch (e) {}
-                    }, 500);
-                    try {
-                        const r = await invokeCmd('youtube_open', { url: u });
-                        clearInterval(timer);
-                        if (mediaUrl !== u) return; // another link was opened meanwhile
-                        lp.innerText = '';
-                        viaDiviora = true; vid.muted = true;
-                        vid.src = r.video_url; vid.style.display = 'block';
-                        try { await vid.play(); } catch (e) {}
-                        showProcessing();
-                        return;
-                    } catch (e) {
-                        clearInterval(timer);
-                        if (mediaUrl !== u) return;
-                        lp.innerText = '⚠ ' + e + ' Playing in YouTube\'s own player instead (sound not processed).';
-                    }
+                    startYtSync(id, u);
+                    mediaBusy = true; reportPlaying();
+                    return;
                 }
                 if (id && /^[A-Za-z0-9_-]{6,20}$/.test(id)) {
                     await stopAudioPlayer();

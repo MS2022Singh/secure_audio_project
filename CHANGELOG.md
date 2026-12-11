@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased — phone YouTube more reliable
+
+- Phone YouTube links: the picture now plays in YouTube's own embedded player (muted) and the sound through Diviora, kept in step through the player's state messages (play, pause, seek, buffering; drift corrected). Before, the phone's WebView could be refused YouTube's direct picture stream and fell back to unprocessed sound.
+- The sound stream is fetched with the matching client identity, tested before use, with a second client as fallback.
+- The reason for a fallback is shown to the developer (it was overwritten before); consumers see no processing status.
+
 ## Unreleased — developer manual, watermark section moved
 
 - Developer manual (docs/Diviora-Developer-Manual.pdf, source docs/developer-manual.html): every developer feature, first-time security setup, passwords, signing key, approved devices, updates and troubleshooting.

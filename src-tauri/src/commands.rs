@@ -2468,7 +2468,7 @@ pub fn media_processing_status() -> serde_json::Value {
     } else if cfg!(windows) {
         "⚠ The Diviora engine is not running on the current speakers, so video sound is played unprocessed. Install / repair the engine (developer panel) or switch to the speakers it is attached to."
     } else {
-        "🔊 Phone: video files and direct media links play their sound through Diviora (configuration + watermark). YouTube / Instagram play inside their own embedded player, which no app can process on a phone: for a processed copy use the phone's screen recorder, then the Converter."
+        "🔊 Phone: video files, direct media links and YouTube links play their sound through Diviora (configuration + watermark). Instagram plays in its own embedded player, which no app can process on a phone."
     };
     // Consumers never see what is applied (configuration, watermark): only the flag for the dot.
     serde_json::json!({ "processed": engine, "text": if is_developer() { text } else { "" } })
